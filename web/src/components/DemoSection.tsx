@@ -1,119 +1,43 @@
 'use client';
 
-import { ArrowUpRight, MessageSquare, ShieldCheck, Check, UserCheck, CreditCard, AlertTriangle, Layers } from 'lucide-react';
+import { ArrowUpRight } from 'lucide-react';
+import { askAssistant } from '@/lib/ask';
 
-const customerScenarios = [
-  {
-    id: 'ACC-1007',
-    tag: 'Account Balance',
-    name: 'Active Savings Account',
-    detail: 'Has ₹1,24,580 balance and is linked to Platinum Visa card ending 4521.',
-    suggestedPrompt: 'What is the balance for account ACC-1007 and what card is linked?',
-  },
-  {
-    id: 'TXN-9025',
-    tag: 'Failed Transaction',
-    name: 'Declined UPI Transfer',
-    detail: 'Attempted ₹2,400 transfer with ₹200 available balance.',
-    suggestedPrompt: 'Why did transaction TXN-9025 fail?',
-  },
-  {
-    id: 'CASE-3001',
-    tag: 'Support Dispute',
-    name: 'Dispute in Review',
-    detail: 'Open claim regarding unauthorized charge. Target resolution Oct 6.',
-    suggestedPrompt: 'Check status of dispute case CASE-3001',
-  },
-  {
-    id: 'user_7',
-    tag: 'Customer Profile',
-    name: 'Verified Customer (Rajesh)',
-    detail: 'Full KYC completed with verified PAN and Aadhaar records.',
-    suggestedPrompt: 'Check KYC status and verified documents for user_7',
-  },
-  {
-    id: 'ACC-1015',
-    tag: 'Action Required',
-    name: 'Partial KYC Account',
-    detail: 'Requires pending PAN submission within 30 days to avoid restrictions.',
-    suggestedPrompt: 'What is the KYC status and missing documents for ACC-1015?',
-  },
+const profiles = [
+  { id: 'ACC-1007', name: 'Karan Khan · savings', detail: '₹1,25,430.50 available · RuPay debit ending 4521', tag: 'Balance', prompt: "What's the balance on ACC-1007, and which card is linked to it?" },
+  { id: 'TXN-9025', name: 'Failed Flipkart UPI payment', detail: '₹2,499 · NPCI timeout (U30) · retried a minute later', tag: 'Failed payment', prompt: 'Why did my Flipkart payment TXN-9025 fail?' },
+  { id: 'CASE-3001', name: 'Unauthorised UPI debit dispute', detail: 'Open · high priority · linked to TXN-9025', tag: 'Dispute', prompt: "What's the status of dispute CASE-3001?" },
+  { id: 'user_4', name: 'Isha Iyer · partial KYC', detail: 'Pending · current address proof missing', tag: 'KYC', prompt: 'Which KYC documents are missing for user_4?' },
+  { id: 'TXN-9003', name: 'Pending UPI credit', detail: '₹733.50 · expected to settle by 16 Sep', tag: 'Pending', prompt: 'Is TXN-9003 still pending?' },
 ];
 
 export default function DemoSection() {
   return (
-    <section id="demo" className="section" style={{ borderBottom: '1px solid var(--border-hairline)', background: '#ffffff' }}>
-      <div className="container">
-        <div style={{ marginBottom: '36px' }}>
-          <span className="tag-pill tag-default" style={{ marginBottom: '12px' }}>
-            Interactive Testing
-          </span>
-          <h2 className="title-section" style={{ marginBottom: '12px' }}>
-            Sample Customer Profiles to Test
-          </h2>
-          <p style={{ color: 'var(--text-body)', fontSize: '1rem', maxWidth: '640px' }}>
-            Test the assistant instantly using pre-loaded test profiles. You can query these directly in the live assistant above.
-          </p>
-        </div>
+    <section id="profiles" className="section">
+      <div className="section-head">
+        <span className="eyebrow">Test data</span>
+        <h2 className="h2">Pre-loaded customers to try.</h2>
+        <p className="lede" style={{ marginTop: 14 }}>
+          The demo runs on a mock core-banking database of 30 customers. These records cover the main paths through the agent.
+        </p>
+      </div>
 
-        {/* Profiles Grid */}
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))',
-            gap: '16px',
-            marginBottom: '40px',
-          }}
-        >
-          {customerScenarios.map((item) => (
-            <div
-              key={item.id}
-              className="surface-card"
-              style={{
-                padding: '20px',
-                background: '#fafafa',
-                display: 'flex',
-                flexDirection: 'column',
-                justifyContent: 'space-between',
-              }}
-            >
-              <div>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '10px' }}>
-                  <code style={{ fontSize: '0.85rem', fontWeight: 700, color: 'var(--brand-accent)', background: '#ffffff' }}>
-                    {item.id}
-                  </code>
-                  <span className="tag-pill tag-default" style={{ fontSize: '0.68rem' }}>
-                    {item.tag}
-                  </span>
-                </div>
-
-                <div style={{ fontSize: '0.94rem', fontWeight: 700, color: 'var(--text-main)', marginBottom: '4px' }}>
-                  {item.name}
-                </div>
-
-                <p style={{ fontSize: '0.82rem', color: 'var(--text-body)', lineHeight: 1.5, marginBottom: '14px' }}>
-                  {item.detail}
-                </p>
-              </div>
-
-              <div style={{ paddingTop: '12px', borderTop: '1px solid var(--border-hairline)' }}>
-                <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginBottom: '4px', fontWeight: 600 }}>
-                  Suggested Query:
-                </div>
-                <div style={{ fontSize: '0.8rem', color: 'var(--text-main)', fontStyle: 'italic', marginBottom: '12px' }}>
-                  &quot;{item.suggestedPrompt}&quot;
-                </div>
-                <a
-                  href="#terminal"
-                  className="btn-outline"
-                  style={{ width: '100%', padding: '6px 12px', fontSize: '0.78rem', justifyContent: 'center' }}
-                >
-                  Ask This in Chat ↑
-                </a>
-              </div>
+      <div className="rows">
+        {profiles.map((p) => (
+          <div key={p.id} className="row">
+            <span className="mono">{p.id}</span>
+            <div>
+              <div className="row-name">{p.name}</div>
+              <div className="row-detail">{p.detail}</div>
             </div>
-          ))}
-        </div>
+            <span className="hide-sm">
+              <span className="chip">{p.tag}</span>
+            </span>
+            <button className="pill pill-sm pill-white" onClick={() => askAssistant(p.prompt)}>
+              Ask <ArrowUpRight size={13} />
+            </button>
+          </div>
+        ))}
       </div>
     </section>
   );

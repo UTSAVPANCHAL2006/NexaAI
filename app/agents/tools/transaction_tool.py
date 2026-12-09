@@ -1,6 +1,19 @@
 import json
 from app.config.config import TRANSACTIONS_PATH
 
+# Channel-specific guidance, aligned with support-agent-data/knowledge_base policies.
+FAILED_GUIDANCE = {
+    "UPI": "Failed UPI attempts should not debit the account; if debited, it is usually auto-reversed within 24-48 hours. Wait 30 minutes before retrying to avoid a duplicate debit.",
+    "IMPS": "A failed IMPS should not debit the account; if it was debited and returned, it is credited back within 1-3 business days.",
+    "NEFT": "A failed NEFT should not debit the account; if it was debited and returned, it is credited back within 1-3 business days.",
+}
+PENDING_GUIDANCE = {
+    "UPI": "A pending UPI status can last up to 48 hours during network congestion; raise a request with the UTR if it stays pending beyond that.",
+    "NEFT": "NEFT settles in batches; pending items may take up to 2 hours during peak hours, or the next working session outside banking hours.",
+    "IMPS": "IMPS is usually instant; a pending IMPS normally resolves within a few hours.",
+}
+
+
 class TransactionTool:
 
     def __init__(self):
@@ -69,7 +82,10 @@ class TransactionTool:
             "success": True,
             "transaction": txn,
             "failure_reason": txn.get("failure_reason", "Unknown"),
-            "analysis": "Retry after 30 minutes if balance was debited; otherwise no debit should occur per UPI policy.",
+            "analysis": FAILED_GUIDANCE.get(
+                str(txn.get("channel", "")).upper(),
+                "If the amount was debited for a failed transaction, it is reversed automatically; raise a dispute if it is not.",
+            ),
         }
 
     def pending_transaction(self, txn_id: str = None, utr: str = None):
@@ -86,7 +102,10 @@ class TransactionTool:
         return {
             "success": True,
             "transaction": txn,
-            "note": "NEFT pending items may take up to 2 hours during banking hours.",
+            "note": PENDING_GUIDANCE.get(
+                str(txn.get("channel", "")).upper(),
+                "Pending items normally settle within one working day.",
+            ),
         }
 
     def duplicate_transaction(self, txn_id: str = None, utr: str = None):

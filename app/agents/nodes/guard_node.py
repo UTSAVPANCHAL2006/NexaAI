@@ -28,12 +28,14 @@ SUPPORT_KEYWORDS = [
     "aadhaar",
     "pan",
     "verify",
+    "verification",
     "block",
     "stolen",
     "lost",
     "replacement",
     "limit",
     "fee",
+    "charge",
     "charges",
     "fraud",
     "unauthorized",
@@ -53,7 +55,6 @@ SUPPORT_KEYWORDS = [
     "hi",
     "hello",
     "hey",
-    "he",
     "thanks",
     "thank you",
     "customer",
@@ -97,6 +98,13 @@ FOLLOWUP_PATTERN = re.compile(
     re.IGNORECASE,
 )
 
+# Whole-word match (with simple plural/verb suffixes). Plain substring checks
+# let off-topic text through: "hi" matched "this", "pan" matched "company".
+SUPPORT_KEYWORD_PATTERN = re.compile(
+    r"\b(?:" + "|".join(re.escape(k) for k in SUPPORT_KEYWORDS) + r")(?:s|es|ed|ing)?\b",
+    re.IGNORECASE,
+)
+
 class GuardNode:
 
     def guard_node(self, state: Agentstate):
@@ -117,7 +125,7 @@ class GuardNode:
                 or USER_ID_PATTERN.search(message)
                 or CONVERSATIONAL_PATTERN.fullmatch(message)
                 or FOLLOWUP_PATTERN.search(message)
-                or any(keyword in normalized_message for keyword in SUPPORT_KEYWORDS)
+                or SUPPORT_KEYWORD_PATTERN.search(normalized_message)
             ):
                 logger.info("GuardNode classification: support")
                 return {}

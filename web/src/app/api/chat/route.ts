@@ -24,6 +24,8 @@ export async function POST(req: NextRequest) {
         ticket,
         thread_id: thread_id || 'web-default-thread',
       }),
+      // stop the backend generation when the user presses Stop / leaves
+      signal: req.signal,
     });
 
     if (!res.ok) {
@@ -34,19 +36,20 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    // Stream response back to client
-    return new NextResponse(res.body, {
-      status: 200,
-      headers: {
-        'Content-Type': 'text/plain; charset=utf-8',
-        'Transfer-Encoding': 'chunked',
-        'Cache-Control': 'no-cache, no-transform',
-      },
+    // Stream response back to client, keeping the agent's trace headers
+    const headers = new Headers({
+      'Content-Type': 'text/plain; charset=utf-8',
+      'Cache-Control': 'no-cache, no-transform',
     });
-  } catch (err: any) {
+    res.headers.forEach((value, key) => {
+      if (key.toLowerCase().startsWith('x-agent-')) headers.set(key, value);
+    });
+    return new NextResponse(res.body, { status: 200, headers });
+  } catch (err: unknown) {
+    const errMsg = err instanceof Error ? err.message : String(err);
     console.error('Chat API error:', err);
     return new NextResponse(
-      `FastAPI Connection Error: ${err.message}. Make sure backend server is running on http://127.0.0.1:8000.`,
+      `FastAPI Connection Error: ${errMsg}. Make sure backend server is running on http://127.0.0.1:8000.`,
       { status: 502, headers: { 'Content-Type': 'text/plain; charset=utf-8' } }
     );
   }

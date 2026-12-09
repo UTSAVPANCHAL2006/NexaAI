@@ -94,4 +94,6 @@ class Generator:
         }
 
         for chunk in chain.stream(payload):
-            yield chunk.content
+            text = chunk.text
+            if text:
+                yield text

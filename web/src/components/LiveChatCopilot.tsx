@@ -1,454 +1,507 @@
 'use client';
 
-import { useState, useEffect, useRef } from 'react';
-import { motion } from 'framer-motion';
-import {
-  Send, Terminal, RefreshCw, Check, Copy, ArrowRight,
-  ShieldCheck, Cpu, Database, CheckCircle2, AlertCircle, Sparkles
-} from 'lucide-react';
+import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { ArrowUp, Check, Copy, RotateCcw, Square, Sparkles } from 'lucide-react';
+import { ASK_EVENT } from '@/lib/ask';
 
+/* ─── Types ─────────────────────────────────────────────────────────────── */
+type Role = 'user' | 'assistant';
 interface Message {
   id: string;
-  role: 'user' | 'assistant';
+  role: Role;
   content: string;
-  timestamp: string;
-  isStreaming?: boolean;
-  toolInvoked?: string;
+  time?: string;
+  streaming?: boolean;
+  error?: boolean;
+}
+type Health = { status: string; retrieval?: string; qdrant?: string; llm?: string } | null;
+type StepState = 'idle' | 'running' | 'done' | 'skipped';
+type Trace = {
+  guard: string;
+  action: string;
+  category: string;
+  tool: string;
+  toolOk: string;
+  sources: string[];
+};
+
+const ACTION_LABEL: Record<string, string> = {
+  call_tool: 'call a banking tool',
+  retrieve: 'search policy docs',
+  clarify: 'ask for a missing detail',
+  escalate: 'escalate to a human',
+  respond: 'reply directly',
+  blocked: 'blocked',
+};
+
+/* Turn the backend's real routing decision into per-step detail lines. */
+function describe(t: Trace): { states: StepState[]; details: string[] } {
+  if (t.guard === 'blocked') {
+    return {
+      states: ['done', 'skipped', 'skipped', 'skipped'],
+      details: ['Blocked: off-topic or injection attempt', 'Skipped — no model call', 'Skipped', 'Skipped — canned refusal'],
+    };
+  }
+  const classify = `${t.category || 'general'} → ${ACTION_LABEL[t.action] ?? t.action}`;
+  let act = 'Not needed for this message';
+  let actState: StepState = 'skipped';
+  if (t.tool) {
+    act = `${t.tool}()${t.toolOk === 'true' ? ' · ok' : t.toolOk === 'false' ? ' · needs input' : ''}`;
+    actState = 'done';
+  }
+  if (t.sources.length) {
+    act = (t.tool ? act + ' + ' : '') + t.sources.slice(0, 3).join(', ');
+    actState = 'done';
+  }
+  return { states: ['done', 'done', actState, 'running'], details: ['Passed', classify, act, 'Streaming answer…'] };
 }
 
-const scenarioPills = [
-  { label: 'ACC-1007 Balance', query: 'What is the current balance for account ACC-1007?' },
-  { label: 'TXN-9025 Failure Cause', query: 'Why did transaction TXN-9025 fail?' },
-  { label: 'Block Card 4521', query: 'Block card ending in 4521 due to suspected theft' },
-  { label: 'user_7 KYC Verification', query: 'Check KYC status and missing documents for user_7' },
-  { label: 'UPI Refund Policy', query: 'What is the NPCI refund timeline when a UPI debit occurs without merchant credit?' },
+/* ─── Static content ────────────────────────────────────────────────────── */
+const SUGGESTIONS = [
+  { label: 'Balance · ACC-1007', prompt: "What's the balance on ACC-1007, and which card is linked to it?" },
+  { label: 'Why did TXN-9025 fail?', prompt: 'Why did my Flipkart payment TXN-9025 fail?' },
+  { label: 'Charged twice?', prompt: 'Was I charged twice for TXN-9025?' },
+  { label: 'Block card 4521', prompt: 'Block the card ending 4521 on ACC-1007, I lost it' },
+  { label: 'Missing KYC · user_4', prompt: 'Which KYC documents are missing for user_4?' },
+  { label: 'UPI refund timeline', prompt: 'My UPI payment failed but the money was debited. When will I get it back?' },
 ];
 
+const STEPS = [
+  { name: 'Guard', desc: 'Rule-based injection & scope filter' },
+  { name: 'Classify + extract', desc: 'Intent, urgency and IDs in one LLM call' },
+  { name: 'Tools / retrieval', desc: 'Core-banking tools or Qdrant + BM25' },
+  { name: 'Generate', desc: 'Grounded answer, streamed token by token' },
+];
+
+const WELCOME: Message = {
+  id: 'welcome',
+  role: 'assistant',
+  content:
+    "Hi, I'm the NexaBank assistant. I can check **balances**, **block or replace cards**, explain **failed, pending or duplicate payments**, look up **KYC** and open or track **disputes** — and answer questions from the bank's policy documents.\n\nThis demo runs on mock customers, so try one of the prompts below.",
+};
+
+const newId = (p: string) => `${p}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+const clock = () => new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
+/* ─── Tiny, safe markdown (bold, code, lists, headings) ─────────────────── */
+function inline(text: string): ReactNode[] {
+  return text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g).map((part, i) => {
+    if (part.startsWith('**') && part.endsWith('**')) return <strong key={i}>{part.slice(2, -2)}</strong>;
+    if (part.startsWith('`') && part.endsWith('`')) return <code key={i}>{part.slice(1, -1)}</code>;
+    return <Fragment key={i}>{part}</Fragment>;
+  });
+}
+
+function Markdown({ text }: { text: string }) {
+  const blocks: ReactNode[] = [];
+  let list: { ordered: boolean; items: string[] } | null = null;
+  let para: string[] = [];
+
+  const flushPara = () => {
+    if (para.length) {
+      blocks.push(
+        <p key={blocks.length}>
+          {para.map((l, i) => (
+            <Fragment key={i}>
+              {i > 0 && <br />}
+              {inline(l)}
+            </Fragment>
+          ))}
+        </p>
+      );
+      para = [];
+    }
+  };
+  const flushList = () => {
+    if (list) {
+      const items = list.items.map((it, i) => <li key={i}>{inline(it)}</li>);
+      blocks.push(list.ordered ? <ol key={blocks.length}>{items}</ol> : <ul key={blocks.length}>{items}</ul>);
+      list = null;
+    }
+  };
+
+  for (const raw of text.split('\n')) {
+    const line = raw.trimEnd();
+    const bullet = line.match(/^\s*[-*•]\s+(.*)$/);
+    const ordered = line.match(/^\s*\d+[.)]\s+(.*)$/);
+    const heading = line.match(/^#{1,6}\s+(.*)$/);
+    if (bullet || ordered) {
+      flushPara();
+      const isOrdered = Boolean(ordered);
+      if (!list || list.ordered !== isOrdered) {
+        flushList();
+        list = { ordered: isOrdered, items: [] };
+      }
+      list.items.push((bullet ?? ordered)![1]);
+    } else if (heading) {
+      flushPara();
+      flushList();
+      blocks.push(<h4 key={blocks.length}>{inline(heading[1])}</h4>);
+    } else if (!line.trim()) {
+      flushPara();
+      flushList();
+    } else {
+      flushList();
+      para.push(line);
+    }
+  }
+  flushPara();
+  flushList();
+  return <div className="md">{blocks}</div>;
+}
+
+/* ─── Component ─────────────────────────────────────────────────────────── */
 export default function LiveChatCopilot() {
-  const [messages, setMessages] = useState<Message[]>([
-    {
-      id: 'init-1',
-      role: 'assistant',
-      content: 'Hello! I am your NexaBank AI Assistant.\n\nI can help you check account balances, manage your cards, troubleshoot transactions, or answer bank policy questions. How can I help you today?',
-      timestamp: 'Just now',
-    },
-  ]);
+  const [messages, setMessages] = useState<Message[]>([WELCOME]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [threadId, setThreadId] = useState('');
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<'chat' | 'trace'>('chat');
-  const [lastTrace, setLastTrace] = useState<string[]>([
-    'Security Check: PASS (Verified banking request)',
-    'Intent Recognition: Account inquiry detected',
-    'Entity Resolution: Linked to account ACC-1007',
-    'Action Execution: Fetched real-time balance',
-    'Response Delivery: Grounded response generated with masked PII',
-  ]);
+  const [health, setHealth] = useState<Health>(null);
+  const [steps, setSteps] = useState<StepState[]>(['idle', 'idle', 'idle', 'idle']);
+  const [details, setDetails] = useState<string[] | null>(null);
+  const [timing, setTiming] = useState<{ first?: number; total?: number }>({});
 
-  const messagesEndRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
-  const messageCountRef = useRef<number>(1);
-  const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const abortRef = useRef<AbortController | null>(null);
 
-  // Scroll to bottom of the CHAT CONTAINER (not the whole page)
-  const scrollToBottom = () => {
-    if (scrollContainerRef.current) {
-      scrollContainerRef.current.scrollTop = scrollContainerRef.current.scrollHeight;
-    }
-  };
-
+  /* session + backend status */
   useEffect(() => {
     let saved = localStorage.getItem('nexabank_thread_id');
     if (!saved) {
-      saved = 'session_' + Math.random().toString(36).substring(2, 9);
+      saved = newId('session');
       localStorage.setItem('nexabank_thread_id', saved);
     }
+    // localStorage only exists after mount; reading it in render would break hydration.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setThreadId(saved);
+
+    fetch('/api/health')
+      .then((r) => r.json())
+      .then(setHealth)
+      .catch(() => setHealth({ status: 'down' }));
   }, []);
 
-  const handleResetSession = () => {
-    const newId = 'session_' + Math.random().toString(36).substring(2, 9);
-    localStorage.setItem('nexabank_thread_id', newId);
-    setThreadId(newId);
-    setMessages([
-      {
-        id: 'init-' + Date.now(),
-        role: 'assistant',
-        content: 'New conversation started. Previous session memory has been reset.',
-        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      },
-    ]);
+  const scrollToBottom = () => {
+    const el = scrollRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
   };
 
-  const copyText = (text: string, id: string) => {
-    navigator.clipboard.writeText(text);
-    setCopiedId(id);
-    setTimeout(() => setCopiedId(null), 2000);
-  };
+  const send = useCallback(
+    async (text?: string) => {
+      const q = (text ?? input).trim();
+      if (!q || loading) return;
 
-  const sendMessage = async (presetText?: string) => {
-    const q = (presetText || input).trim();
-    if (!q || loading) return;
+      setInput('');
+      const aiId = newId('a');
+      setMessages((prev) => [
+        ...prev,
+        { id: newId('u'), role: 'user', content: q, time: clock() },
+        { id: aiId, role: 'assistant', content: '', streaming: true, time: clock() },
+      ]);
+      setLoading(true);
+      setTiming({});
+      requestAnimationFrame(scrollToBottom);
 
-    setInput('');
-    const now = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    const userMsgId = 'u-' + Date.now();
-    const aiMsgId = 'a-' + Date.now();
+      // Steps 1-3 run on the server before any token; the real outcome arrives
+      // with the response headers, so until then they are simply "in progress".
+      setSteps(['running', 'running', 'running', 'idle']);
+      setDetails(null);
 
-    const simulatedTrace = [
-      'Guard Node: Regex & keyword verification (PASS)',
-      `Classify Node: Category detected (${q.toLowerCase().includes('card') ? 'card_services' : q.toLowerCase().includes('balance') ? 'account_inquiry' : 'policy_rag'})`,
-      'Entity Extractor: Extracted parameters and checked session memory',
-      `Router Node: Edge -> ${q.toLowerCase().includes('policy') || q.toLowerCase().includes('refund') ? 'Retriever (Qdrant + BM25)' : 'Tool Node (Mock Core Banking)'}`,
-      'Generator Node: GPT-4o-mini generation + PII masking',
-      'RedisSaver: Checkpointed turn state',
-    ];
-    setLastTrace(simulatedTrace);
+      const started = performance.now();
+      const controller = new AbortController();
+      abortRef.current = controller;
+      const update = (patch: Partial<Message>) =>
+        setMessages((prev) => prev.map((m) => (m.id === aiId ? { ...m, ...patch } : m)));
 
-    setMessages((prev) => [
-      ...prev,
-      { id: userMsgId, role: 'user', content: q, timestamp: now },
-      { id: aiMsgId, role: 'assistant', content: '', timestamp: now, isStreaming: true },
-    ]);
-    setLoading(true);
-    // Scroll to bottom only when user sends a message
-    setTimeout(scrollToBottom, 50);
+      try {
+        const res = await fetch('/api/chat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ticket: q, thread_id: threadId || undefined }),
+          signal: controller.signal,
+        });
 
-    try {
-      let res = await fetch('/api/chat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ticket: q, thread_id: threadId }),
-      }).catch(() => null);
+        if (res.status === 429) {
+          let wait = 60;
+          try {
+            wait = (await res.json()).retry_after_seconds ?? wait;
+          } catch {}
+          throw new Error(`You're sending messages quickly — please try again in ${wait}s.`);
+        }
+        if (!res.ok || !res.body) {
+          const detail = await res.text().catch(() => '');
+          throw new Error(
+            res.status === 502
+              ? 'Cannot reach the assistant backend. Start it with `uvicorn app.api:app --port 8000`.'
+              : detail || `Request failed (${res.status}).`
+          );
+        }
 
-      if (!res || !res.ok) {
-        throw new Error(`Chat API error: ${res?.status ?? 'No response'}`);
-      }
+        const h = res.headers;
+        if (h.get('x-agent-guard')) {
+          const d = describe({
+            guard: h.get('x-agent-guard') ?? '',
+            action: h.get('x-agent-action') ?? '',
+            category: h.get('x-agent-category') ?? '',
+            tool: h.get('x-agent-tool') ?? '',
+            toolOk: h.get('x-agent-tool-ok') ?? '',
+            sources: (h.get('x-agent-sources') ?? '').split(',').filter(Boolean),
+          });
+          setSteps(d.states);
+          setDetails(d.details);
+        } else {
+          setSteps(['done', 'done', 'done', 'running']);
+        }
 
-      const reader = res.body?.getReader();
-      const decoder = new TextDecoder('utf-8');
-      let fullText = '';
-
-      if (reader) {
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let full = '';
+        let first = true;
         while (true) {
           const { value, done } = await reader.read();
           if (done) break;
           const chunk = decoder.decode(value, { stream: true });
-          fullText += chunk;
-          setMessages((prev) =>
-            prev.map((m) => (m.id === aiMsgId ? { ...m, content: fullText, isStreaming: true } : m))
-          );
+          if (!chunk) continue;
+          if (first) {
+            first = false;
+            setTiming({ first: Math.round(performance.now() - started) });
+          }
+          full += chunk;
+          const snapshot = full;
+          update({ content: snapshot });
+          const el = scrollRef.current;
+          if (el && el.scrollHeight - el.scrollTop - el.clientHeight < 120) el.scrollTop = el.scrollHeight;
         }
+        update({ streaming: false, content: full || '_(empty response)_' });
+        setSteps((prev) => prev.map((st, i) => (i === 3 && st === 'running' ? 'done' : st)));
+        setDetails((prev) => (prev ? prev.map((d, i) => (i === 3 && d === 'Streaming answer…' ? 'Answer delivered' : d)) : prev));
+        setTiming((t) => ({ ...t, total: Math.round(performance.now() - started) }));
+      } catch (err) {
+        setSteps(['idle', 'idle', 'idle', 'idle']);
+        setDetails(null);
+        if (err instanceof DOMException && err.name === 'AbortError') {
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === aiId ? { ...m, streaming: false, content: (m.content || '') + '\n\n_Stopped._' } : m
+            )
+          );
+        } else {
+          update({ streaming: false, error: true, content: err instanceof Error ? err.message : String(err) });
+        }
+      } finally {
+        abortRef.current = null;
+        setLoading(false);
+        inputRef.current?.focus();
       }
+    },
+    [input, loading, threadId]
+  );
 
-      setMessages((prev) =>
-        prev.map((m) => (m.id === aiMsgId ? { ...m, isStreaming: false } : m))
-      );
-    } catch (err: any) {
-      setMessages((prev) =>
-        prev.map((m) =>
-          m.id === aiMsgId
-            ? {
-                ...m,
-                content: `Error connecting to backend (${err.message}). Ensure FastAPI server is running on http://127.0.0.1:8000.`,
-                isStreaming: false,
-              }
-            : m
-        )
-      );
-    } finally {
-      setLoading(false);
-      setTimeout(() => inputRef.current?.focus(), 100);
-    }
+  /* "Ask in chat" buttons elsewhere on the page */
+  const sendRef = useRef(send);
+  useEffect(() => {
+    sendRef.current = send;
+  }, [send]);
+  useEffect(() => {
+    const onAsk = (e: Event) => sendRef.current((e as CustomEvent<string>).detail);
+    window.addEventListener(ASK_EVENT, onAsk);
+    return () => window.removeEventListener(ASK_EVENT, onAsk);
+  }, []);
+
+  /* keep the newest message in view when one is added or fails */
+  const lastMsg = messages[messages.length - 1];
+  useEffect(() => {
+    requestAnimationFrame(scrollToBottom);
+  }, [messages.length, lastMsg?.error]);
+
+  /* auto-grow composer */
+  useEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.style.height = '0px';
+    el.style.height = `${Math.min(el.scrollHeight, 140)}px`;
+  }, [input]);
+
+  const reset = () => {
+    abortRef.current?.abort();
+    const id = newId('session');
+    localStorage.setItem('nexabank_thread_id', id);
+    setThreadId(id);
+    setMessages([WELCOME]);
+    setSteps(['idle', 'idle', 'idle', 'idle']);
+    setDetails(null);
+    setTiming({});
   };
 
+  const copy = (m: Message) => {
+    navigator.clipboard.writeText(m.content);
+    setCopiedId(m.id);
+    setTimeout(() => setCopiedId(null), 1600);
+  };
+
+  const status = (() => {
+    if (!health) return { cls: '', label: 'Checking backend…' };
+    if (health.status !== 'ok') return { cls: 'bad', label: 'Backend offline' };
+    if (health.retrieval === 'hybrid') return { cls: 'ok', label: 'Online · Hybrid RAG' };
+    return { cls: 'warn', label: 'Online · BM25 fallback' };
+  })();
+
+  const showSuggestions = messages.length <= 1 && !loading;
+
   return (
-    <div
-      id="terminal"
-      className="surface-card"
-      style={{
-        width: '100%',
-        maxWidth: '1080px',
-        margin: '0 auto',
-        overflow: 'hidden',
-        border: '1px solid var(--border-hairline)',
-        boxShadow: 'var(--shadow-float)',
-        display: 'flex',
-        flexDirection: 'column',
-        height: '620px',
-        background: '#ffffff',
-      }}
-    >
-      {/* Workspace Header */}
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          padding: '12px 18px',
-          borderBottom: '1px solid var(--border-hairline)',
-          background: '#fafafa',
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-          <div style={{ display: 'flex', gap: '6px' }}>
-            <span style={{ width: 10, height: 10, borderRadius: '50%', background: '#e4e4e7', display: 'inline-block' }} />
-            <span style={{ width: 10, height: 10, borderRadius: '50%', background: '#e4e4e7', display: 'inline-block' }} />
-            <span style={{ width: 10, height: 10, borderRadius: '50%', background: '#e4e4e7', display: 'inline-block' }} />
+    <div className="workspace">
+      {/* ── Chat ── */}
+      <div className="chat">
+        <div className="chat-head">
+          <div className="chat-title">
+            <span className="brand-orb" style={{ width: 22, height: 22 }} aria-hidden />
+            <strong>NexaBank Assistant</strong>
+            <span className="mono hide-xs">{threadId}</span>
           </div>
-          <span style={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--text-main)', fontFamily: 'var(--font-mono)' }}>
-            Session: <span style={{ color: 'var(--brand-accent)' }}>{threadId || 'active'}</span>
-          </span>
-        </div>
-
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-          <div style={{ display: 'flex', background: '#f4f4f5', padding: '2px', borderRadius: '6px', border: '1px solid var(--border-hairline)' }}>
-            <button
-              onClick={() => setActiveTab('chat')}
-              style={{
-                padding: '4px 10px',
-                borderRadius: '4px',
-                fontSize: '0.75rem',
-                fontWeight: 600,
-                border: 'none',
-                cursor: 'pointer',
-                background: activeTab === 'chat' ? '#ffffff' : 'transparent',
-                color: activeTab === 'chat' ? 'var(--text-main)' : 'var(--text-muted)',
-                boxShadow: activeTab === 'chat' ? '0 1px 2px rgba(0,0,0,0.05)' : 'none',
-              }}
-            >
-              Conversation
-            </button>
-            <button
-              onClick={() => setActiveTab('trace')}
-              style={{
-                padding: '4px 10px',
-                borderRadius: '4px',
-                fontSize: '0.75rem',
-                fontWeight: 600,
-                border: 'none',
-                cursor: 'pointer',
-                background: activeTab === 'trace' ? '#ffffff' : 'transparent',
-                color: activeTab === 'trace' ? 'var(--text-main)' : 'var(--text-muted)',
-                boxShadow: activeTab === 'trace' ? '0 1px 2px rgba(0,0,0,0.05)' : 'none',
-              }}
-            >
-              Graph Trace
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+            <span className="chip" title={health?.qdrant ? `Qdrant: ${health.qdrant}` : undefined}>
+              <span className={`chip-dot ${status.cls}`} />
+              {status.label}
+            </span>
+            <button className="pill pill-sm pill-white" onClick={reset} aria-label="Start a new conversation">
+              <RotateCcw size={13} /> New
             </button>
           </div>
-
-          <button
-            onClick={handleResetSession}
-            title="Reset conversation state"
-            className="btn-outline"
-            style={{ padding: '5px 10px', fontSize: '0.75rem' }}
-          >
-            <RefreshCw size={12} />
-            Reset State
-          </button>
         </div>
-      </div>
 
-      {/* Main Workspace Body */}
-      {activeTab === 'chat' ? (
-        <div
-          ref={scrollContainerRef}
-          style={{
-            flex: 1,
-            overflowY: 'auto',
-            padding: '24px',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '18px',
-            background: '#ffffff',
-          }}
-        >
-          {messages.map((m) => {
-            const isUser = m.role === 'user';
-            return (
-              <div
-                key={m.id}
-                style={{
-                  display: 'flex',
-                  justifyContent: isUser ? 'flex-end' : 'flex-start',
-                }}
-              >
-                <div style={{ maxWidth: '78%' }}>
-                  <div
-                    style={{
-                      padding: '12px 16px',
-                      borderRadius: isUser ? '12px 12px 2px 12px' : '12px 12px 12px 2px',
-                      background: isUser ? '#09090b' : '#f4f4f5',
-                      color: isUser ? '#ffffff' : 'var(--text-main)',
-                      fontSize: '0.88rem',
-                      lineHeight: 1.6,
-                      border: isUser ? 'none' : '1px solid var(--border-hairline)',
-                      whiteSpace: 'pre-line',
-                      fontFamily: !isUser && (m.content.startsWith('✓') || m.content.startsWith('⚠') || m.content.startsWith('•'))
-                        ? 'var(--font-mono)' : 'var(--font-sans)',
-                    }}
-                  >
-                    {m.content ? (
-                      <>
-                        {m.content}
-                        {m.isStreaming && <span className="streaming-cursor" />}
-                      </>
-                    ) : m.isStreaming ? (
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '2px 0' }}>
-                        <span style={{ fontSize: '0.82rem', color: 'var(--text-muted)', fontWeight: 500 }}>
-                          NexaBank AI is typing
-                        </span>
-                        <div style={{ display: 'flex', gap: '4px', alignItems: 'center' }}>
-                          <span className="typing-dot" />
-                          <span className="typing-dot" />
-                          <span className="typing-dot" />
-                        </div>
-                      </div>
-                    ) : null}
-                  </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '4px', padding: '0 2px' }}>
-                    <span style={{ fontSize: '0.68rem', color: 'var(--text-dim)', fontFamily: 'var(--font-mono)' }}>
-                      {m.timestamp}
-                    </span>
-                    {!isUser && m.content && (
-                      <button
-                        onClick={() => copyText(m.content, m.id)}
-                        style={{
-                          background: 'none', border: 'none', cursor: 'pointer',
-                          color: copiedId === m.id ? 'var(--brand-success)' : 'var(--text-dim)',
-                          fontSize: '0.68rem', display: 'flex', alignItems: 'center', gap: '3px',
-                        }}
-                      >
-                        {copiedId === m.id ? <Check size={11} /> : <Copy size={11} />}
-                        <span>{copiedId === m.id ? 'Copied' : 'Copy'}</span>
-                      </button>
-                    )}
-                  </div>
+        <div className="chat-scroll" ref={scrollRef} aria-live="polite">
+          {messages.map((m) =>
+            m.role === 'user' ? (
+              <div key={m.id} className="msg user">
+                <div className="msg-body">
+                  <div className="bubble">{m.content}</div>
+                  <div className="msg-meta">{m.time}</div>
                 </div>
               </div>
-            );
-          })}
-          <div ref={messagesEndRef} />
-        </div>
-      ) : (
-        /* Execution Trace Tab */
-        <div
-          style={{
-            flex: 1,
-            overflowY: 'auto',
-            padding: '24px',
-            background: '#09090b',
-            color: '#f4f4f5',
-            fontFamily: 'var(--font-mono)',
-            fontSize: '0.82rem',
-          }}
-        >
-          <div style={{ color: '#a1a1aa', marginBottom: '14px', borderBottom: '1px solid #27272a', paddingBottom: '8px' }}>
-            # LangGraph Pipeline Execution State (Thread: {threadId})
-          </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-            {lastTrace.map((step, idx) => (
-              <div key={idx} style={{ display: 'flex', alignItems: 'flex-start', gap: '10px' }}>
-                <span style={{ color: '#3b82f6', fontWeight: 600 }}>[{idx + 1}]</span>
-                <span style={{ color: idx === 0 ? '#10b981' : '#e4e4e7' }}>{step}</span>
+            ) : (
+              <div key={m.id} className={`msg bot${m.error ? ' error' : ''}`}>
+                <span className="msg-avatar brand-orb" aria-hidden />
+                <div className="msg-body">
+                  <div className="bubble">
+                    {m.streaming && !m.content ? (
+                      <span className="typing" aria-label="Assistant is thinking">
+                        <span />
+                        <span />
+                        <span />
+                      </span>
+                    ) : (
+                      <>
+                        <Markdown text={m.content} />
+                        {m.streaming && <span className="caret" aria-hidden />}
+                      </>
+                    )}
+                  </div>
+                  {!m.streaming && m.id !== 'welcome' && (
+                    <div className="msg-meta">
+                      {m.time}
+                      <button onClick={() => copy(m)} aria-label="Copy answer">
+                        {copiedId === m.id ? <Check size={12} /> : <Copy size={12} />}
+                        {copiedId === m.id ? 'Copied' : 'Copy'}
+                      </button>
+                    </div>
+                  )}
+                </div>
               </div>
+            )
+          )}
+        </div>
+
+        {showSuggestions && (
+          <div className="chat-suggest">
+            {SUGGESTIONS.map((s) => (
+              <button key={s.label} className="pill pill-sm pill-white" onClick={() => send(s.prompt)}>
+                {s.label}
+              </button>
             ))}
           </div>
-        </div>
-      )}
+        )}
 
-      {/* Query Scenario Pills */}
-      <div
-        style={{
-          display: 'flex',
-          gap: '6px',
-          padding: '8px 16px',
-          background: '#fafafa',
-          borderTop: '1px solid var(--border-hairline)',
-          overflowX: 'auto',
-          whiteSpace: 'nowrap',
-        }}
-      >
-        <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '4px', paddingRight: '4px' }}>
-          Query presets:
-        </span>
-        {scenarioPills.map((pill, i) => (
-          <button
-            key={i}
-            onClick={() => sendMessage(pill.query)}
-            disabled={loading}
-            style={{
-              background: '#ffffff',
-              border: '1px solid var(--border-hairline)',
-              borderRadius: '4px',
-              padding: '3px 9px',
-              fontSize: '0.75rem',
-              color: 'var(--text-body)',
-              cursor: 'pointer',
-              fontFamily: 'var(--font-mono)',
-              transition: 'all 0.15s ease',
-              flexShrink: 0,
+        <form
+          className="composer"
+          onSubmit={(e) => {
+            e.preventDefault();
+            send();
+          }}
+        >
+          <textarea
+            ref={inputRef}
+            rows={1}
+            value={input}
+            placeholder="Ask about a balance, a card, a payment, KYC or a policy…"
+            aria-label="Message"
+            onChange={(e) => setInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                send();
+              }
             }}
-            onMouseEnter={(e) => {
-              e.currentTarget.style.borderColor = 'var(--text-main)';
-              e.currentTarget.style.color = 'var(--text-main)';
-            }}
-            onMouseLeave={(e) => {
-              e.currentTarget.style.borderColor = 'var(--border-hairline)';
-              e.currentTarget.style.color = 'var(--text-body)';
-            }}
-          >
-            {pill.label}
-          </button>
-        ))}
+          />
+          {loading ? (
+            <button
+              type="button"
+              className="icon-btn pill-white"
+              onClick={() => abortRef.current?.abort()}
+              aria-label="Stop generating"
+            >
+              <Square size={12} fill="currentColor" />
+            </button>
+          ) : (
+            <button type="submit" className="icon-btn pill-blue" disabled={!input.trim()} aria-label="Send">
+              <ArrowUp size={17} />
+            </button>
+          )}
+        </form>
+        <div className="chat-foot">Demo data only · never share a real card number, PIN or OTP</div>
       </div>
 
-      {/* Input box */}
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          sendMessage();
-        }}
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          gap: '8px',
-          padding: '12px 16px',
-          background: '#ffffff',
-          borderTop: '1px solid var(--border-hairline)',
-        }}
-      >
-        <input
-          ref={inputRef}
-          type="text"
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          placeholder="Enter banking query or test identifier (e.g. 'Balance for ACC-1007')..."
-          disabled={loading}
-          style={{
-            flex: 1,
-            padding: '10px 14px',
-            borderRadius: '6px',
-            border: '1px solid var(--border-hairline)',
-            background: '#fafafa',
-            fontSize: '0.88rem',
-            color: 'var(--text-main)',
-            outline: 'none',
-            fontFamily: 'var(--font-sans)',
-          }}
-          onFocus={(e) => (e.currentTarget.style.borderColor = 'var(--border-strong)')}
-          onBlur={(e) => (e.currentTarget.style.borderColor = 'var(--border-hairline)')}
-        />
-        <button
-          type="submit"
-          disabled={loading || !input.trim()}
-          className="btn-solid"
-          style={{ padding: '10px 16px', opacity: loading || !input.trim() ? 0.4 : 1 }}
-        >
-          <Send size={15} />
-        </button>
-      </form>
+      {/* ── Pipeline tile ── */}
+      <aside className="pipeline" aria-label="Agent pipeline">
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+          <span className="pipe-label">Agent pipeline</span>
+          <Sparkles size={14} color="#8b8b93" />
+        </div>
+        <ol className="pipe-steps">
+          {STEPS.map((s, i) => (
+            <li key={s.name} className={`pipe-step ${steps[i]}`}>
+              <span className="pipe-dot">
+                {steps[i] === 'done' ? <Check size={12} strokeWidth={3} /> : steps[i] === 'skipped' ? <span>–</span> : <span>{i + 1}</span>}
+              </span>
+              <div>
+                <div className="pipe-name">{s.name}</div>
+                <div className={`pipe-desc${details ? ' real' : ''}`}>{details?.[i] ?? s.desc}</div>
+              </div>
+            </li>
+          ))}
+        </ol>
+        <div className="pipe-foot">
+          <div>
+            <div className="stat-k">First token</div>
+            <div className="stat-v mono">{timing.first != null ? `${timing.first} ms` : '—'}</div>
+          </div>
+          <div>
+            <div className="stat-k">Total</div>
+            <div className="stat-v mono">{timing.total != null ? `${(timing.total / 1000).toFixed(1)} s` : '—'}</div>
+          </div>
+          <div>
+            <div className="stat-k">Retrieval</div>
+            <div className="stat-v">{health?.retrieval === 'hybrid' ? 'Qdrant + BM25' : health?.retrieval === 'bm25' ? 'BM25 only' : '—'}</div>
+          </div>
+          <div>
+            <div className="stat-k">Model</div>
+            <div className="stat-v mono" style={{ fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis' }}>
+              {health?.llm ?? '—'}
+            </div>
+          </div>
+        </div>
+      </aside>
     </div>
   );
 }

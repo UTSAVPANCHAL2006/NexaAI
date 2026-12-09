@@ -2,17 +2,22 @@ import json
 from datetime import datetime
 
 from app.config.config import TICKETS_PATH , RESOLVED_TICKETS_FILE
-from app.agents.tools.persist import save_json
+from app.agents.tools.persist import SessionScoped, save_json
         
 class TicketTool:
     
     def __init__(self):
         with open(TICKETS_PATH,"r") as f:
-            self.tickets = json.load(f)
+            self._tickets = SessionScoped(json.load(f))
             
         with open(RESOLVED_TICKETS_FILE,"r") as f:
             self.resolved_tickets_list = json.load(f)
             self.resolved_tickets = {t["ticket_id"]: t for t in self.resolved_tickets_list}
+
+    @property
+    def tickets(self) -> dict:
+        """This conversation's open cases (new cases stay in the conversation)."""
+        return self._tickets.view()
 
     def save_tickets(self):
         save_json(TICKETS_PATH, self.tickets)

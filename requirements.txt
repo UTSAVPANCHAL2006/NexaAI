@@ -1,4 +1,6 @@
 langchain
+langchain-classic
+langchain-text-splitters
 langchain-community
 langchain-core
 langchain-openai
@@ -11,3 +13,6 @@ fastapi
 uvicorn
 redis
 qdrant-client
+pydantic
+streamlit
+requests

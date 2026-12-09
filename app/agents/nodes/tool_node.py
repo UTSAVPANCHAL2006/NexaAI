@@ -126,6 +126,11 @@ class ToolNode:
         self.user_tool = user_tool
         self.retriever = retriever
 
+    @staticmethod
+    def session_account(state: Agentstate) -> str | None:
+        acc = normalize_id(state.get("account_id"))
+        return acc.upper() if acc and acc.upper().startswith("ACC-") else None
+
     def resolve_card_ref(self, state: Agentstate):
         card_id, card_last4 = card_ref(state)
         if card_id or card_last4:
@@ -239,28 +244,28 @@ class ToolNode:
                     card_id, card_last4, clarify = self.resolve_card_ref(state)
                     if clarify:
                         return {"tool_result": clarify, "action": "clarify"}
-                result = self.card_tool.card_status(card_id=card_id, card_last4=card_last4)
+                result = self.card_tool.card_status(card_id=card_id, card_last4=card_last4, account_id=self.session_account(state))
 
             elif tool_name == "block_card":
                 if card_id is None and card_last4 is None:
                     card_id, card_last4, clarify = self.resolve_card_ref(state)
                     if clarify:
                         return {"tool_result": clarify, "action": "clarify"}
-                result = self.card_tool.block_card(card_id=card_id, card_last4=card_last4)
+                result = self.card_tool.block_card(card_id=card_id, card_last4=card_last4, account_id=self.session_account(state))
 
             elif tool_name == "report_lost_stolen":
                 if card_id is None and card_last4 is None:
                     card_id, card_last4, clarify = self.resolve_card_ref(state)
                     if clarify:
                         return {"tool_result": clarify, "action": "clarify"}
-                result = self.card_tool.report_lost_stolen(card_id=card_id, card_last4=card_last4)
+                result = self.card_tool.report_lost_stolen(card_id=card_id, card_last4=card_last4, account_id=self.session_account(state))
 
             elif tool_name == "card_replacement":
                 if card_id is None and card_last4 is None:
                     card_id, card_last4, clarify = self.resolve_card_ref(state)
                     if clarify:
                         return {"tool_result": clarify, "action": "clarify"}
-                result = self.card_tool.card_replacement(card_id=card_id, card_last4=card_last4)
+                result = self.card_tool.card_replacement(card_id=card_id, card_last4=card_last4, account_id=self.session_account(state))
 
             elif tool_name == "transaction_lookup":
                 txn_id = state.get("txn_id")
@@ -334,6 +339,8 @@ class ToolNode:
                 logger.warning(f"ToolNode encountered unknown tool: {tool_name}")
 
             logger.info(f"ToolNode result success: {result.get('success', False)}")
+            if result.get("needs_clarification"):
+                return {"tool_result": result, "action": "clarify", "documents": []}
             docs = []
             if self.retriever and state.get("ticket"):
                 try:

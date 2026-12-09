@@ -1,190 +1,107 @@
 'use client';
 
 import { useState } from 'react';
-import { Copy, Check, Terminal, Server, Shield, ExternalLink } from 'lucide-react';
+import { Check, Copy } from 'lucide-react';
 
-const codeExamples = {
+const examples = {
   curl: `curl -N -X POST http://127.0.0.1:8000/chat \\
   -H "Content-Type: application/json" \\
-  -H "X-Thread-ID: demo-session-1" \\
-  -d '{
-    "ticket": "What is the balance for account ACC-1007?",
-    "thread_id": "demo-session-1"
-  }'`,
+  -H "X-Thread-ID: demo-1" \\
+  -d '{"ticket": "Balance for ACC-1007?", "thread_id": "demo-1"}'`,
   python: `import httpx
 
 with httpx.stream(
-    "POST",
-    "http://127.0.0.1:8000/chat",
-    json={"ticket": "Balance for ACC-1007", "thread_id": "demo-1"},
-    timeout=30.0
+    "POST", "http://127.0.0.1:8000/chat",
+    json={"ticket": "Balance for ACC-1007?", "thread_id": "demo-1"},
+    headers={"X-Thread-ID": "demo-1"},
+    timeout=60,
 ) as r:
     for chunk in r.iter_text():
         print(chunk, end="", flush=True)`,
-  typescript: `const res = await fetch('http://127.0.0.1:8000/chat', {
-  method: 'POST',
-  headers: { 'Content-Type': 'application/json', 'X-Thread-ID': 'demo-1' },
-  body: JSON.stringify({ ticket: 'Balance for ACC-1007', thread_id: 'demo-1' })
+  typescript: `const res = await fetch("http://127.0.0.1:8000/chat", {
+  method: "POST",
+  headers: { "Content-Type": "application/json", "X-Thread-ID": "demo-1" },
+  body: JSON.stringify({ ticket: "Balance for ACC-1007?", thread_id: "demo-1" }),
 });
 
-const reader = res.body?.getReader();
+const reader = res.body!.getReader();
 const decoder = new TextDecoder();
-while (true) {
+for (;;) {
   const { value, done } = await reader.read();
   if (done) break;
   process.stdout.write(decoder.decode(value));
 }`,
 };
+type Lang = keyof typeof examples;
+
+/* Light-touch highlighting: strings and a few keywords. */
+function highlight(code: string) {
+  return code.split(/("[^"\n]*"|'[^'\n]*')/g).map((part, i) =>
+    /^["']/.test(part) ? (
+      <span key={i} className="c-s">{part}</span>
+    ) : (
+      part.split(/\b(import|with|as|for|const|await|if|break|in)\b/g).map((p, j) =>
+        j % 2 ? <span key={`${i}-${j}`} className="c-k">{p}</span> : p
+      )
+    )
+  );
+}
+
+const facts = [
+  ['Endpoint', 'POST /chat'],
+  ['Body', '{ ticket, thread_id }'],
+  ['Response', 'text/plain, streamed'],
+  ['Memory', 'per thread_id'],
+  ['Rate limit', '5 req / 60 s per thread'],
+  ['Health', 'GET /health'],
+];
 
 export default function APISection() {
-  const [lang, setLang] = useState<'curl' | 'python' | 'typescript'>('curl');
+  const [lang, setLang] = useState<Lang>('curl');
   const [copied, setCopied] = useState(false);
 
-  const copyCode = () => {
-    navigator.clipboard.writeText(codeExamples[lang]);
+  const copy = () => {
+    navigator.clipboard.writeText(examples[lang]);
     setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    setTimeout(() => setCopied(false), 1600);
   };
 
   return (
-    <section id="api" className="section" style={{ borderBottom: '1px solid var(--border-hairline)', background: '#fafafa' }}>
-      <div className="container">
-        <div style={{ marginBottom: '48px' }}>
-          <span className="tag-pill tag-default" style={{ marginBottom: '12px' }}>
-            API Reference
-          </span>
-          <h2 className="title-section" style={{ marginBottom: '12px' }}>
-            REST & Token Streaming Engine
-          </h2>
-          <p style={{ color: 'var(--text-body)', fontSize: '1rem', maxWidth: '600px' }}>
-            FastAPI server with chunked HTTP streaming, Redis rate-limiting (5 req/60s), and thread state headers.
+    <section id="api" className="section">
+      <div className="api">
+        <div>
+          <span className="eyebrow">API</span>
+          <h2 className="h2">One streaming endpoint.</h2>
+          <p className="lede" style={{ marginTop: 14 }}>
+            Send a message and a thread id; read tokens as they are generated. Reuse the thread id and the agent
+            keeps the account, card and case context.
           </p>
+          <div className="kv">
+            {facts.map(([k, v]) => (
+              <div key={k}>
+                <span className="k">{k}</span>
+                <span className="mono" style={{ fontSize: 13 }}>{v}</span>
+              </div>
+            ))}
+          </div>
         </div>
 
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: '1.2fr 0.8fr',
-            gap: '32px',
-            alignItems: 'start',
-          }}
-        >
-          {/* Code Window */}
-          <div
-            className="surface-card"
-            style={{
-              background: '#09090b',
-              border: '1px solid #27272a',
-              overflow: 'hidden',
-            }}
-          >
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                padding: '10px 16px',
-                borderBottom: '1px solid #27272a',
-                background: '#18181b',
-              }}
-            >
-              <div style={{ display: 'flex', gap: '6px' }}>
-                <button
-                  onClick={() => setLang('curl')}
-                  style={{
-                    background: lang === 'curl' ? '#27272a' : 'transparent',
-                    color: lang === 'curl' ? '#ffffff' : '#a1a1aa',
-                    border: 'none', padding: '4px 10px', borderRadius: '4px',
-                    fontSize: '0.75rem', fontWeight: 600, cursor: 'pointer',
-                  }}
-                >
-                  cURL
+        <div className="card-dark code-tile">
+          <div className="code-head">
+            <div className="code-tabs" role="tablist">
+              {(Object.keys(examples) as Lang[]).map((l) => (
+                <button key={l} role="tab" aria-selected={lang === l} className={lang === l ? 'active' : ''} onClick={() => setLang(l)}>
+                  {l === 'typescript' ? 'TypeScript' : l === 'python' ? 'Python' : 'cURL'}
                 </button>
-                <button
-                  onClick={() => setLang('python')}
-                  style={{
-                    background: lang === 'python' ? '#27272a' : 'transparent',
-                    color: lang === 'python' ? '#ffffff' : '#a1a1aa',
-                    border: 'none', padding: '4px 10px', borderRadius: '4px',
-                    fontSize: '0.75rem', fontWeight: 600, cursor: 'pointer',
-                  }}
-                >
-                  Python
-                </button>
-                <button
-                  onClick={() => setLang('typescript')}
-                  style={{
-                    background: lang === 'typescript' ? '#27272a' : 'transparent',
-                    color: lang === 'typescript' ? '#ffffff' : '#a1a1aa',
-                    border: 'none', padding: '4px 10px', borderRadius: '4px',
-                    fontSize: '0.75rem', fontWeight: 600, cursor: 'pointer',
-                  }}
-                >
-                  TypeScript
-                </button>
-              </div>
-
-              <button
-                onClick={copyCode}
-                style={{
-                  background: 'none', border: 'none', color: copied ? '#4ade80' : '#a1a1aa',
-                  fontSize: '0.72rem', display: 'flex', alignItems: 'center', gap: '4px', cursor: 'pointer',
-                }}
-              >
-                {copied ? <Check size={13} /> : <Copy size={13} />}
-                <span>{copied ? 'Copied' : 'Copy'}</span>
-              </button>
+              ))}
             </div>
-
-            <pre style={{ margin: 0, padding: '20px', borderRadius: 0, border: 'none', fontSize: '0.82rem', lineHeight: 1.6 }}>
-              <code>{codeExamples[lang]}</code>
-            </pre>
+            <button className="pill pill-sm" style={{ color: '#a1a1aa' }} onClick={copy} aria-label="Copy code">
+              {copied ? <Check size={13} /> : <Copy size={13} />} {copied ? 'Copied' : 'Copy'}
+            </button>
           </div>
-
-          {/* Service Endpoints & Rate Limits */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-            <div className="surface-card" style={{ padding: '20px', background: '#ffffff' }}>
-              <div style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', marginBottom: '8px' }}>
-                Primary Endpoints
-              </div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 12px', background: 'var(--bg-subtle)', borderRadius: '6px' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontFamily: 'var(--font-mono)', fontSize: '0.82rem' }}>
-                    <span style={{ color: '#2563eb', fontWeight: 700 }}>POST</span>
-                    <span>/chat</span>
-                  </div>
-                  <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>text/plain stream</span>
-                </div>
-
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 12px', background: 'var(--bg-subtle)', borderRadius: '6px' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontFamily: 'var(--font-mono)', fontSize: '0.82rem' }}>
-                    <span style={{ color: '#059669', fontWeight: 700 }}>GET</span>
-                    <span>/health</span>
-                  </div>
-                  <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>200 OK Readiness</span>
-                </div>
-              </div>
-            </div>
-
-            <div className="surface-card" style={{ padding: '20px', background: '#ffffff' }}>
-              <div style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', marginBottom: '8px' }}>
-                Active Middleware
-              </div>
-              <p style={{ fontSize: '0.84rem', color: 'var(--text-body)', lineHeight: 1.6 }}>
-                <strong>Rate Limiting</strong>: Redis middleware enforces a sliding window of 5 requests per 60 seconds per <code>thread_id</code> or client IP. Returns HTTP 429 when exceeded.
-              </p>
-            </div>
-          </div>
+          <pre className="code-body">{highlight(examples[lang])}</pre>
         </div>
       </div>
-
-      <style>{`
-        @media (max-width: 860px) {
-          #api div[style*="grid-template-columns: 1.2fr 0.8fr"] {
-            grid-template-columns: 1fr !important;
-          }
-        }
-      `}</style>
     </section>
   );
 }

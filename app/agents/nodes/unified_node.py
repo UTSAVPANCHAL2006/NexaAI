@@ -10,7 +10,9 @@ from app.common.custom_exception import CustomException
 logger = get_logger(__name__)
 
 USER_ID_PATTERN = re.compile(r"\b(user_\d+)\b", re.IGNORECASE)
-BANKING_ID_PATTERN = re.compile(r"\b((?:ACC|CRD|TXN|CASE)-\d+)\b", re.IGNORECASE)
+ACCOUNT_ID_PATTERN = re.compile(r"\b((?:ACC|CRD)-\d+)\b", re.IGNORECASE)
+CASE_ID_PATTERN = re.compile(r"\b(CASE-[A-Z0-9-]*\d)\b", re.IGNORECASE)
+TXN_ID_PATTERN = re.compile(r"\b(TXN-\d+|UTR[-\w]*\d)\b", re.IGNORECASE)
 CARD_LAST4_PATTERN = re.compile(r"\b(\d{4})\b")
 
 
@@ -55,14 +57,19 @@ class UnifiedClassifierNode:
             # Entity normalization & regex fallbacks
             account_id = result.account_id
             if not account_id:
-                m = BANKING_ID_PATTERN.search(ticket)
+                m = ACCOUNT_ID_PATTERN.search(ticket)
                 if m:
                     account_id = m.group(1).upper()
             if account_id:
                 updates["account_id"] = str(account_id).strip().upper()
 
-            if result.case_id:
-                updates["case_id"] = str(result.case_id).strip().upper()
+            case_id = result.case_id
+            if not case_id:
+                m = CASE_ID_PATTERN.search(ticket)
+                if m:
+                    case_id = m.group(1)
+            if case_id:
+                updates["case_id"] = str(case_id).strip().upper()
 
             user_id = result.user_id
             if not user_id:
@@ -84,8 +91,13 @@ class UnifiedClassifierNode:
             if card_last4:
                 updates["card_last4"] = str(card_last4).strip()
 
-            if result.txn_id:
-                updates["txn_id"] = str(result.txn_id).strip().upper()
+            txn_id = result.txn_id
+            if not txn_id:
+                m = TXN_ID_PATTERN.search(ticket)
+                if m:
+                    txn_id = m.group(1)
+            if txn_id:
+                updates["txn_id"] = str(txn_id).strip().upper()
 
             return updates
 

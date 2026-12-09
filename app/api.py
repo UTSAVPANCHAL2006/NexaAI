@@ -1,6 +1,6 @@
 
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import StreamingResponse
+from fastapi.responses import PlainTextResponse, StreamingResponse
 from pydantic import BaseModel
 
 from app.config.config import (
@@ -15,6 +15,7 @@ from app.config.config import (
     CHUNK_SIZE,
     CHUNK_OVERLAP,
     EMBEDDING_MODEL,
+    LANGFUSE_ENABLED,
     QDRANT_URL,
     QDRANT_API_KEY,
     QDRANT_COLLECTION,
@@ -33,12 +34,19 @@ from app.rag.generate import Generator
 from app.agents.graph import AgentGraph
 from app.agents.tools.account_tool import AccountTool
 from app.agents.tools.card_tool import CardTool
+from app.agents.tools.persist import demo_session
 from app.agents.tools.transaction_tool import TransactionTool
 from app.agents.tools.kyc_tool import KycTool
 from app.agents.tools.ticket_tool import TicketTool
 from app.agents.tools.user_tool import UserTool
 
 from app.middleware.rate_limiter import RateLimitMiddleware
+
+if not OPENAI_API_KEY:
+    raise RuntimeError(
+        "OPENAI_API_KEY is not set. Copy .env.example to .env and add your key "
+        "(it is needed for embeddings and, without GROQ_API_KEY, for the LLM)."
+    )
 
 print("Loading LLM...")
 llm = LLM(model=OPENAI_MODEL_NAME, api_key=OPENAI_API_KEY).get_llm()
@@ -54,34 +62,29 @@ print("Loading embedding model...")
 embedding = Embedding(model_name=EMBEDDING_MODEL)
 embedding_model = embedding.get_embedding()
 
-qdrant = QdrantDB(
-    qdrant_url=QDRANT_URL,
-    collection_name=QDRANT_COLLECTION,
-    vector_size=VECTOR_SIZE,
-    api_key=QDRANT_API_KEY,
-)
-
+vectorstore = None
+qdrant_status = "disabled"
 try:
-    if qdrant.collection_exists_with_data():
-        print(f"Qdrant collection '{QDRANT_COLLECTION}' already populated. Skipping upload.")
-    else:
-        print("First-time setup: uploading documents to Qdrant...")
-        qdrant.create_collection()
-        qdrant.upload_document(documents=chunks, embedding_model=embedding_model)
-        print("Upload complete.")
+    qdrant = QdrantDB(
+        qdrant_url=QDRANT_URL,
+        collection_name=QDRANT_COLLECTION,
+        vector_size=VECTOR_SIZE,
+        api_key=QDRANT_API_KEY,
+    )
+    vectorstore = qdrant.sync(documents=chunks, embedding_model=embedding_model)
+    qdrant_status = "ok"
 except Exception as qdrant_err:
-    raise RuntimeError(
-        f"Cannot connect to Qdrant at {QDRANT_URL} (collection={QDRANT_COLLECTION}). "
-        f"Check QDRANT_URL and QDRANT_API_KEY in .env. Detail: {qdrant_err}"
-    ) from qdrant_err
+    # Don't take the whole API down: keyword (BM25) retrieval still answers
+    # policy questions, and every tool path works without Qdrant.
+    qdrant_status = f"error: {type(qdrant_err).__name__}"
+    print(
+        f"[qdrant] WARNING: could not use Qdrant at {QDRANT_URL} "
+        f"(collection={QDRANT_COLLECTION}): {qdrant_err}\n"
+        "[qdrant] Falling back to BM25-only retrieval. Check QDRANT_URL / QDRANT_API_KEY in .env."
+    )
 
-retriever = Retriever(
-    embedding_model=embedding_model,
-    documents=chunks,
-    qdrant_url=QDRANT_URL,
-    collection_name=QDRANT_COLLECTION,
-    api_key=QDRANT_API_KEY,
-)
+retriever = Retriever(documents=chunks, vectorstore=vectorstore)
+print(f"Retriever mode: {retriever.mode}")
 
 if GROQ_API_KEY:
     print(f"Loading Groq classifier ({GROQ_MODEL_NAME}) for routing & entity extraction...")
@@ -129,15 +132,24 @@ graph = AgentGraph(
 
 from fastapi.middleware.cors import CORSMiddleware
 
-app = FastAPI()
+TRACE_HEADERS = [
+    "X-Agent-Guard", "X-Agent-Action", "X-Agent-Category",
+    "X-Agent-Tool", "X-Agent-Tool-Ok", "X-Agent-Sources",
+]
+
+app = FastAPI(title="NexaBank AI", version="1.1.0")
+# Starlette runs the LAST added middleware first. CORS must wrap the rate
+# limiter so 429 responses still carry CORS headers (otherwise the browser
+# reports a CORS error instead of "too many requests").
+app.add_middleware(RateLimitMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=TRACE_HEADERS,
 )
-app.add_middleware(RateLimitMiddleware)
 
 
 class ChatRequest(BaseModel):
@@ -147,35 +159,52 @@ class ChatRequest(BaseModel):
 
 @app.get("/health")
 async def health():
-    return {"status": "ok", "service": "banking-assistant-api"}
+    return {
+        "status": "ok",
+        "service": "banking-assistant-api",
+        "retrieval": retriever.mode,
+        "qdrant": qdrant_status,
+        "llm": GROQ_MODEL_NAME if GROQ_API_KEY else OPENAI_MODEL_NAME,
+    }
 
 
 @app.post("/chat")
 def chat_endpoint(request: ChatRequest):
-    from app.config.config import LANGFUSE_ENABLED
-
     callbacks = []
     if LANGFUSE_ENABLED:
         from langfuse.langchain import CallbackHandler
-        langfuse_handler = CallbackHandler()
-        callbacks.append(langfuse_handler)
+        callbacks.append(CallbackHandler())
 
-    def real_token_stream():
-        """True real-time streaming: yields LLM tokens as they are generated.
-        Guard → Classify → Entity → Tool/Retriever run synchronously first,
-        then GenerateNode streams token-by-token directly to the browser.
-        """
+    # Guard → Classify → Tool/Retriever run first (sync, in FastAPI's threadpool),
+    # so their real decision can go out as headers before the first token.
+    try:
+        # Tool writes (block card, open a case) stay inside this conversation.
+        with demo_session(request.thread_id):
+            config, partial = graph.prepare(
+                ticket=request.ticket, thread_id=request.thread_id, callbacks=callbacks
+            )
+    except Exception as e:
+        import traceback
+        print(f"Agent error: {e}\n{traceback.format_exc()}")
+        return PlainTextResponse(f"Agent error: {e}", status_code=500)
+
+    t = graph.trace(partial)
+    headers = {
+        "X-Agent-Guard": t["guard"],
+        "X-Agent-Action": t["action"],
+        "X-Agent-Category": t["category"],
+        "X-Agent-Tool": t["tool"],
+        "X-Agent-Tool-Ok": t["tool_ok"],
+        "X-Agent-Sources": ",".join(t["sources"]),
+        "Cache-Control": "no-cache",
+    }
+
+    def token_stream():
         try:
-            for token in graph.stream_run(
-                ticket=request.ticket,
-                thread_id=request.thread_id,
-                callbacks=callbacks,
-            ):
-                yield token
+            yield from graph.stream_answer(config, partial)
         except Exception as e:
             import traceback
-            error_msg = f"Streaming error: {str(e)}\n\n{traceback.format_exc()}"
-            print(error_msg)
-            yield f"\n\n[Error: {str(e)}]"
+            print(f"Streaming error: {e}\n{traceback.format_exc()}")
+            yield f"\n\n[Error: {e}]"
 
-    return StreamingResponse(real_token_stream(), media_type="text/plain")
+    return StreamingResponse(token_stream(), media_type="text/plain; charset=utf-8", headers=headers)

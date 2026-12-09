@@ -1,25 +1,25 @@
 import type { Metadata } from 'next';
+import { Geist, Geist_Mono } from 'next/font/google';
 import './globals.css';
 
+const sans = Geist({ subsets: ['latin'], variable: '--font-sans', display: 'swap' });
+const mono = Geist_Mono({ subsets: ['latin'], variable: '--font-mono', display: 'swap' });
+
 export const metadata: Metadata = {
-  title: 'NexaBank AI — Intelligent Banking Assistant',
+  title: 'NexaBank AI — Banking support that resolves',
   description:
-    'Enterprise-grade agentic AI for retail banking. Natural-language chat, hybrid RAG over policy documents, and real-time core-banking tools. Powered by LangGraph, OpenAI, and Qdrant.',
-  keywords: ['banking AI', 'customer support AI', 'LangGraph', 'agentic AI', 'banking assistant'],
+    'An agentic banking support assistant: live account, card, transaction and KYC tools plus hybrid RAG over bank policy. Built on LangGraph, OpenAI and Qdrant.',
+  keywords: ['banking AI', 'customer support AI', 'LangGraph', 'agentic AI', 'RAG', 'Qdrant'],
   openGraph: {
-    title: 'NexaBank AI — Intelligent Banking Assistant',
-    description: 'Enterprise-grade agentic AI for retail banking.',
+    title: 'NexaBank AI — Banking support that resolves',
+    description: 'Agentic banking support: live tools + hybrid RAG, streamed in real time.',
     type: 'website',
   },
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" suppressHydrationWarning>
-      <head>
-        <link rel="preconnect" href="https://fonts.googleapis.com" />
-        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
-      </head>
+    <html lang="en" className={`${sans.variable} ${mono.variable}`}>
       <body>{children}</body>
     </html>
   );

@@ -39,8 +39,13 @@ def test_tool_node_banking_paths():
     ok = tn.tool_node({"tool_name": "get_balance", "account_id": "ACC-1007"})
     assert ok["tool_result"]["success"]
 
-    card = tn.tool_node({"tool_name": "card_status", "card_last4": "4521"})
+    # 4521 exists on two customers' cards: without an account it must ask, not guess
+    ambiguous = tn.tool_node({"tool_name": "card_status", "card_last4": "4521"})
+    assert ambiguous.get("action") == "clarify"
+
+    card = tn.tool_node({"tool_name": "card_status", "card_last4": "4521", "account_id": "ACC-1007"})
     assert card["tool_result"]["success"]
+    assert card["tool_result"]["card"]["card_id"] == "CRD-7007"
 
     clarify = tn.tool_node({"tool_name": "get_balance"})
     assert clarify.get("action") == "clarify"

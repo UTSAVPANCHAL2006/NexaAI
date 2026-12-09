@@ -9,7 +9,7 @@ from app.agents.nodes.guard_node import GuardNode
 
 from app.agents.router import router
 from langgraph.checkpoint.memory import MemorySaver
-from langchain_core.messages import HumanMessage
+from langchain_core.messages import AIMessage, HumanMessage
 
 
 
@@ -72,53 +72,79 @@ class AgentGraph:
         result = self.graph.invoke(initial_state, config=config)
         return result
 
-    def stream_run(self, ticket: str, thread_id: str = "default", callbacks=None):
-        """Run Guard→Classify→Entity→Tool/Retriever via graph, then stream
-        GenerateNode token-by-token directly from the LLM — true real-time streaming.
-        Users see the first token ~500ms earlier than fake-streaming.
+    def prepare(self, ticket: str, thread_id: str = "default", callbacks=None):
+        """Run Guard → Classify → Tool/Retriever and stop right before the generator.
+
+        Returns (config, partial_state). Splitting this from streaming lets the API
+        send the agent's real routing decision as response headers before the
+        first token.
         """
         config = {"configurable": {"thread_id": thread_id}}
         if callbacks:
             config["callbacks"] = callbacks
-
         initial_state = self._build_initial_state(ticket, config)
+        # interrupt_before must be an invoke() argument; inside the config dict
+        # LangGraph ignores it (that used to cost a second, non-streamed LLM call).
+        partial = self.graph.invoke(initial_state, config=config, interrupt_before=["generator"])
+        return config, partial
 
-        # ── Step 1: Run all nodes EXCEPT generate via graph.invoke() ──────────
-        # We interrupt execution before the "generator" node so we can stream it.
-        # LangGraph interrupt_before stops execution right before the named node.
-        interrupt_config = {**config, "interrupt_before": ["generator"]}
-        partial_result = self.graph.invoke(initial_state, config=interrupt_config)
+    @staticmethod
+    def trace(partial: dict) -> dict:
+        """Small, header-safe summary of what the agent decided."""
+        sources = []
+        for doc in partial.get("documents") or []:
+            src = (doc.metadata or {}).get("source")
+            if src and src not in sources:
+                sources.append(src)
+        tool_result = partial.get("tool_result") or {}
+        action = partial.get("action", "") or ""
+        return {
+            "guard": "blocked" if action == "blocked" else "pass",
+            "action": action,
+            "category": partial.get("category", "") or "",
+            "tool": (partial.get("tool_name") or "") if action in ("call_tool", "clarify") else "",
+            "tool_ok": "" if not tool_result else str(bool(tool_result.get("success"))).lower(),
+            "sources": sources,
+        }
 
-        action = partial_result.get("action", "")
+    def stream_answer(self, config: dict, partial: dict):
+        """Stream the generator's tokens, then save the turn to memory."""
+        action = partial.get("action", "")
 
-        # ── Step 2: Handle blocked/injection — no LLM needed ─────────────────
         if action == "blocked":
-            blocked_msg = partial_result.get("response", "I'm unable to process that request.")
+            blocked_msg = partial.get("response") or "I'm unable to process that request."
+            self.graph.update_state(
+                config,
+                {"response": blocked_msg, "messages": [AIMessage(content=blocked_msg)]},
+                as_node="generator",
+            )
             yield blocked_msg
             return
 
-        # ── Step 3: Stream directly from Generator ────────────────────────────
         full_response = ""
         for token in self.generator.stream_generate(
-            ticket=partial_result["ticket"],
+            ticket=partial["ticket"],
             action=action,
-            documents=partial_result.get("documents", []),
-            tool_result=partial_result.get("tool_result"),
-            history=partial_result.get("messages", [])[-4:],
-            account_id=partial_result.get("account_id"),
-            case_id=partial_result.get("case_id"),
-            card_last4=partial_result.get("card_last4"),
-            txn_id=partial_result.get("txn_id"),
+            documents=partial.get("documents", []),
+            tool_result=partial.get("tool_result"),
+            history=partial.get("messages", [])[-4:],
+            account_id=partial.get("account_id"),
+            case_id=partial.get("case_id"),
+            card_last4=partial.get("card_last4"),
+            txn_id=partial.get("txn_id"),
         ):
+            if not isinstance(token, str):
+                continue
             full_response += token
             yield token
 
-        # ── Step 4: Write final state back to Redis checkpoint ────────────────
-        from langchain_core.messages import AIMessage
+        # as_node="generator" moves the thread past the interrupt to END
         self.graph.update_state(
             config,
-            {
-                "response": full_response,
-                "messages": [AIMessage(content=full_response)],
-            },
+            {"response": full_response, "messages": [AIMessage(content=full_response)]},
+            as_node="generator",
         )
+
+    def stream_run(self, ticket: str, thread_id: str = "default", callbacks=None):
+        config, partial = self.prepare(ticket, thread_id, callbacks)
+        yield from self.stream_answer(config, partial)

@@ -1,4 +1,3 @@
-from langchain_qdrant import QdrantVectorStore
 from langchain_classic.retrievers import EnsembleRetriever
 
 from app.rag.bm25 import BM25
@@ -9,31 +8,40 @@ logger = get_logger(__name__)
 
 
 class Retriever:
+    """Hybrid retriever: Qdrant dense search + BM25 keyword search (0.5 / 0.5).
 
-    def __init__(self, embedding_model, documents, qdrant_url: str, collection_name: str, api_key: str = None):
+    If no vector store is available (Qdrant unreachable, missing key), it falls
+    back to BM25 only so the assistant keeps answering policy questions.
+    """
+
+    def __init__(self, documents, vectorstore=None, k: int = 3):
         try:
-            vectorstore = QdrantVectorStore.from_existing_collection(
-                embedding=embedding_model,
-                url=qdrant_url,
-                api_key=api_key,
-                collection_name=collection_name,
-            )
-
-            dense_retriever = vectorstore.as_retriever(search_kwargs={"k": 2})
             bm25_retriever = BM25().create_retriever(documents)
+            bm25_retriever.k = k
 
-            self.retriever = EnsembleRetriever(
-                retrievers=[dense_retriever, bm25_retriever],
-                weights=[0.5, 0.5],
-            )
+            if vectorstore is not None:
+                dense_retriever = vectorstore.as_retriever(search_kwargs={"k": k})
+                self.retriever = EnsembleRetriever(
+                    retrievers=[dense_retriever, bm25_retriever],
+                    weights=[0.5, 0.5],
+                )
+                self.mode = "hybrid"
+            else:
+                self.retriever = bm25_retriever
+                self.mode = "bm25"
 
-            logger.info("Hybrid Retriever Initialized")
+            logger.info(f"Retriever initialized (mode={self.mode})")
 
         except Exception as e:
-            raise CustomException(e)
+            raise CustomException("Failed to initialize retriever", e)
 
     def similarity_search(self, query):
         try:
             return self.retriever.invoke(query)
         except Exception as e:
-            raise CustomException(e)
+            if self.mode == "hybrid":
+                # Qdrant hiccup at query time: degrade instead of failing the request.
+                logger.warning(f"Dense retrieval failed, using BM25 only: {e}")
+                bm25 = self.retriever.retrievers[1]
+                return bm25.invoke(query)
+            raise CustomException("Retrieval failed", e)
