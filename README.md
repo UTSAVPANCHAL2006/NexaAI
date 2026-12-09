@@ -271,6 +271,16 @@ Outputs detailed per-node accuracy metrics to `tests/node_eval_results.json`.
 
 ---
 
+### When the LLM provider fails
+
+A provider error (Groq "Failed to generate JSON", timeout, rate limit) never reaches the user:
+
+- **Classifier**: falls back to a deterministic keyword router (`agents/nodes/rule_classifier.py`).
+  IDs (account, card last 4, case, transaction) are still extracted by regex.
+- **Generator**: if streaming fails, the answer is built from the tool result or the top
+  retrieved document, so a balance check still returns the balance.
+- `tests/test_llm_fallback.py` runs the graph with a broken LLM to prove it.
+
 ## 9. Limitations & Future Improvements
 
 ### Current Limitations

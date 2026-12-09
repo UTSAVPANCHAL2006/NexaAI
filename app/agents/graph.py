@@ -10,6 +10,33 @@ from app.agents.nodes.guard_node import GuardNode
 from app.agents.router import router
 from langgraph.checkpoint.memory import MemorySaver
 from langchain_core.messages import AIMessage, HumanMessage
+from app.common.logger import get_logger
+
+logger = get_logger(__name__)
+
+
+def fallback_answer(partial: dict) -> str:
+    """Plain answer from the tool or retrieved documents, used when the
+    generator LLM is unavailable. Facts only, no model needed."""
+    if partial.get("action") == "respond":
+        return ("Hello! I'm Nexa, your banking assistant. I can check your balance, "
+                "card, KYC or a transaction, block a card, or open a dispute.")
+    result = partial.get("tool_result") or {}
+    if result:
+        if result.get("message"):
+            return str(result["message"])
+        facts = ", ".join(
+            f"{k.replace('_', ' ')}: {v}" for k, v in result.items()
+            if k != "success" and not isinstance(v, (dict, list))
+        )
+        if facts:
+            return f"Here is what I found: {facts}."
+    docs = partial.get("documents") or []
+    if docs:
+        text = " ".join(docs[0].page_content.split())
+        return f"From our banking policies: {text[:600]}"
+    return ("I'm having trouble reaching the assistant right now. "
+            "Please try again in a moment, or ask about your balance, card, KYC or a transaction.")
 
 
 
@@ -122,21 +149,32 @@ class AgentGraph:
             return
 
         full_response = ""
-        for token in self.generator.stream_generate(
-            ticket=partial["ticket"],
-            action=action,
-            documents=partial.get("documents", []),
-            tool_result=partial.get("tool_result"),
-            history=partial.get("messages", [])[-4:],
-            account_id=partial.get("account_id"),
-            case_id=partial.get("case_id"),
-            card_last4=partial.get("card_last4"),
-            txn_id=partial.get("txn_id"),
-        ):
-            if not isinstance(token, str):
-                continue
-            full_response += token
-            yield token
+        try:
+            for token in self.generator.stream_generate(
+                ticket=partial["ticket"],
+                action=action,
+                documents=partial.get("documents", []),
+                tool_result=partial.get("tool_result"),
+                history=partial.get("messages", [])[-4:],
+                account_id=partial.get("account_id"),
+                case_id=partial.get("case_id"),
+                card_last4=partial.get("card_last4"),
+                txn_id=partial.get("txn_id"),
+            ):
+                if not isinstance(token, str):
+                    continue
+                full_response += token
+                yield token
+        except Exception as e:
+            # The LLM provider failed (rate limit, timeout, bad output). The
+            # tool or retriever already ran, so answer from that result
+            # instead of showing the customer a stack trace.
+            logger.warning(f"Generator failed, answering from tool/doc result: {e}")
+            fallback = fallback_answer(partial)
+            if full_response:
+                fallback = "\n\n" + fallback
+            full_response += fallback
+            yield fallback
 
         # as_node="generator" moves the thread past the interrupt to END
         self.graph.update_state(

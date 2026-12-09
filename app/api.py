@@ -93,7 +93,7 @@ if GROQ_API_KEY:
         api_key=GROQ_API_KEY,
         base_url=GROQ_BASE_URL,
         temperature=0,
-        max_tokens=300,
+        max_tokens=800,  # reasoning models need room before the JSON
     )
     print(f"Loading Groq generator ({GROQ_GEN_MODEL}) for fast LPU streaming...")
     gen_llm = ChatOpenAI(
