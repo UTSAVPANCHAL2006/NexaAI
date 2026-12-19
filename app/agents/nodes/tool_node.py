@@ -96,13 +96,33 @@ def normalize_id(value: str | None) -> str | None:
 def card_ref(state: Agentstate):
     card_id = None
     card_last4 = normalize_id(state.get("card_last4"))
-    order_ref = normalize_id(state.get("account_id"))
-    if order_ref and order_ref.upper().startswith("CRD-"):
-        card_id = order_ref
+    # account_id can also hold a card ID (CRD-7007): the classifier puts both there
+    account_or_card = normalize_id(state.get("account_id"))
+    if account_or_card and account_or_card.upper().startswith("CRD-"):
+        card_id = account_or_card
     return card_id, card_last4
 
 
 class ToolNode:
+
+    def search_docs(self, state: Agentstate):
+        """Policy documents for this message. Used even when we must ask for an
+        ID: "my UPI failed, when do I get my money back?" has a policy answer
+        (refund timeline) before we know which transaction it was."""
+        if not self.retriever or not state.get("ticket"):
+            return []
+        try:
+            return self.retriever.similarity_search(state["ticket"])
+        except Exception as ex:
+            logger.warning(f"ToolNode document search failed: {ex}")
+            return []
+
+    def ask_for(self, message: str, state: Agentstate):
+        return {
+            "tool_result": {"success": False, "needs_clarification": True, "message": message},
+            "action": "clarify",
+            "documents": self.search_docs(state),
+        }
 
     def resolve_user_id(self, state: Agentstate) -> str | None:
         uid = normalize_id(state.get("user_id"))
@@ -203,14 +223,10 @@ class ToolNode:
                     return {"tool_result": card_clarify, "action": "clarify"}
                 if not card_id and not card_last4:
                     logger.info(f"ToolNode skipped {tool_name}: missing card reference")
-                    return {
-                        "tool_result": {
-                            "success": False,
-                            "needs_clarification": True,
-                            "message": "Please share your card last 4 digits (e.g. 4521), card ID (CRD-7007), or the account ID we discussed earlier.",
-                        },
-                        "action": "clarify",
-                    }
+                    return self.ask_for(
+                        "Please share your card last 4 digits (e.g. 4521), card ID (CRD-7007), or the account ID we discussed earlier.",
+                        state,
+                    )
 
             if tool_name in REQUIRED_IDS:
                 field, clarify_message = REQUIRED_IDS[tool_name]
@@ -223,24 +239,10 @@ class ToolNode:
                 ):
                     if self.resolve_user_id(state) is None:
                         logger.info(f"ToolNode skipped {tool_name}: missing user_id")
-                        return {
-                            "tool_result": {
-                                "success": False,
-                                "needs_clarification": True,
-                                "message": clarify_message,
-                            },
-                            "action": "clarify",
-                        }
+                        return self.ask_for(clarify_message, state)
                 elif normalize_id(state.get(field)) is None:
                     logger.info(f"ToolNode skipped {tool_name}: missing {field}")
-                    return {
-                        "tool_result": {
-                            "success": False,
-                            "needs_clarification": True,
-                            "message": clarify_message,
-                        },
-                        "action": "clarify",
-                    }
+                    return self.ask_for(clarify_message, state)
 
             if tool_name == "get_balance":
                 result = self.account_tool.get_balance(state["account_id"])
@@ -358,27 +360,14 @@ class ToolNode:
                 # Not a tool we have (or "none"): answer from the knowledge base
                 # instead of handing the generator a failed tool call to explain.
                 logger.warning(f"ToolNode encountered unknown tool: {tool_name}")
-                docs = []
-                if self.retriever and state.get("ticket"):
-                    try:
-                        docs = self.retriever.similarity_search(state["ticket"])
-                    except Exception as ex:
-                        logger.warning(f"ToolNode retriever fallback failed: {ex}")
-                return {"tool_result": {"unknown_tool": True}, "action": "retrieve", "documents": docs}
+                return {"tool_result": {"unknown_tool": True}, "action": "retrieve", "documents": self.search_docs(state)}
 
             logger.info(f"ToolNode result success: {result.get('success', False)}")
             if result.get("needs_clarification"):
                 return {"tool_result": result, "action": "clarify", "documents": []}
-            docs = []
-            if self.retriever and state.get("ticket"):
-                try:
-                    docs = self.retriever.similarity_search(state["ticket"])
-                except Exception as ex:
-                    logger.warning(f"ToolNode retriever fallback failed: {ex}")
-
             return {
                 "tool_result": result,
-                "documents": docs,
+                "documents": self.search_docs(state),
             }
 
         except Exception as e:

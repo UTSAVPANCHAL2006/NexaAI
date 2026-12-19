@@ -1,6 +1,7 @@
 import re
 
 from app.common.logger import get_logger
+from app.common.custom_exception import CustomException
 
 logger = get_logger(__name__)
 
@@ -27,16 +28,21 @@ ID_RULES = [
 class IdNormalizer:
 
     def normalize(self, text: str):
-        if not text:
-            return text
+        try:
+            if not text:
+                return text
 
-        new_text = text
-        for prefix, pattern in ID_RULES:
-            new_text = pattern.sub(lambda m: f"{prefix}-{m.group(1)}", new_text)
+            new_text = text
+            for prefix, pattern in ID_RULES:
+                new_text = pattern.sub(lambda m: f"{prefix}-{m.group(1)}", new_text)
 
-        if new_text != text:
-            logger.info(f"IdNormalizer: {text[:60]!r} -> {new_text[:60]!r}")
-        return new_text
+            if new_text != text:
+                logger.info(f"IdNormalizer: {text[:60]!r} -> {new_text[:60]!r}")
+            return new_text
+
+        except Exception as e:
+            logger.error(f"Error in IdNormalizer: {str(e)}")
+            raise CustomException("IdNormalizer Failed", e)
 
 
 def normalize_ids(text: str):

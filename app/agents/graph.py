@@ -74,6 +74,7 @@ class AgentGraph:
             "sentiment": "",
             "action": "",
             "tool_name": "",
+            "also_tool": "none",
             "documents": [],
             "tool_result": {},
             "response": "",

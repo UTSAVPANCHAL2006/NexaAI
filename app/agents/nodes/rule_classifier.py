@@ -2,6 +2,7 @@ import re
 
 from app.agents.nodes.guard_node import CAPABILITY_PATTERN, SUPPORT_KEYWORD_PATTERN
 from app.common.logger import get_logger
+from app.common.custom_exception import CustomException
 
 logger = get_logger(__name__)
 
@@ -16,7 +17,8 @@ TOOL_RULES = [
     ("report_lost_stolen", "card", ("lost", "stolen", "chori", "kho gaya", "missing card")),
     ("block_card", "card", ("block", "freeze my card", "band karo", "band kar")),
     ("card_replacement", "card", ("replace", "replacement", "new card", "naya card")),
-    ("card_status", "card", ("card status", "is my card", "card active", "card blocked")),
+    ("card_status", "card", ("card status", "is my card", "card active", "card blocked", "status of my card",
+                             "my card status", "card ending", "card details", "crd-")),
     ("missing_kyc_documents", "kyc", ("kyc document", "documents needed", "which documents", "missing document")),
     ("kyc_status", "kyc", ("kyc",)),
     ("failed_transaction", "transaction", ("fail", "declined", "debited but", "money deducted", "paisa kat", "not received")),
@@ -64,58 +66,62 @@ class RuleClassifier:
         return "none"
 
     def classify(self, ticket: str):
-        message = (ticket or "").lower()
+        try:
+            message = (ticket or "").lower()
 
-        result = {
-            "urgency": "high" if any(k in message for k in URGENT_KEYWORDS) else "medium",
-            "sentiment": "negative" if any(k in message for k in NEGATIVE_KEYWORDS) else "neutral",
-        }
+            result = {
+                "urgency": "high" if any(k in message for k in URGENT_KEYWORDS) else "medium",
+                "sentiment": "negative" if any(k in message for k in NEGATIVE_KEYWORDS) else "neutral",
+            }
 
-        # Step 1: fraud / legal -> hand over to a human
-        if any(k in message for k in ESCALATE_KEYWORDS):
-            result.update({"category": "fraud", "action": "escalate", "tool_name": "none", "urgency": "high"})
-            logger.info("RuleClassifier: escalate")
-            return result
+            # Step 1: fraud / legal -> hand over to a human
+            if any(k in message for k in ESCALATE_KEYWORDS):
+                result.update({"category": "fraud", "action": "escalate", "tool_name": "none", "urgency": "high"})
+                logger.info("RuleClassifier: escalate")
+                return result
 
-        # Step 2: greeting or "what can you do" -> normal reply
-        if GREETING_PATTERN.match(message) or CAPABILITY_PATTERN.search(message):
-            result.update({"category": "general", "action": "respond", "tool_name": "none", "sentiment": "positive"})
-            logger.info("RuleClassifier: greeting")
-            return result
+            # Step 2: greeting or "what can you do" -> normal reply
+            if GREETING_PATTERN.match(message) or CAPABILITY_PATTERN.search(message):
+                result.update({"category": "general", "action": "respond", "tool_name": "none", "sentiment": "positive"})
+                logger.info("RuleClassifier: greeting")
+                return result
 
-        # Step 3: banking keyword -> tool (or knowledge base for policy questions)
-        for tool_name, category, keywords in TOOL_RULES:
-            if not any(k in message for k in keywords):
-                continue
+            # Step 3: banking keyword -> tool (or knowledge base for policy questions)
+            for tool_name, category, keywords in TOOL_RULES:
+                if not any(k in message for k in keywords):
+                    continue
 
-            is_personal = PERSONAL_PATTERN.search(message)
-            is_policy_question = POLICY_QUESTION_PATTERN.search(message)
-            is_action = tool_name in ("block_card", "report_lost_stolen", "create_dispute_case")
+                is_personal = PERSONAL_PATTERN.search(message)
+                is_policy_question = POLICY_QUESTION_PATTERN.search(message)
+                is_action = tool_name in ("block_card", "report_lost_stolen", "create_dispute_case")
 
-            if is_policy_question and not is_personal and not is_action:
+                if is_policy_question and not is_personal and not is_action:
+                    result.update({"category": category, "action": "retrieve", "tool_name": "none"})
+                else:
+                    result.update({
+                        "category": category,
+                        "action": "call_tool",
+                        "tool_name": tool_name,
+                        "also_tool": self.find_second_tool(message, keywords, category),
+                    })
+                logger.info(f"RuleClassifier: {result['action']} {result['tool_name']}")
+                return result
+
+            # Step 4: banking words but no tool -> search the knowledge base
+            if SUPPORT_KEYWORD_PATTERN.search(message):
+                category = "charges" if any(k in message for k in ("charge", "fee", "penalty")) else "general"
                 result.update({"category": category, "action": "retrieve", "tool_name": "none"})
-            else:
-                result.update({
-                    "category": category,
-                    "action": "call_tool",
-                    "tool_name": tool_name,
-                    "also_tool": self.find_second_tool(message, keywords, category),
-                })
-            logger.info(f"RuleClassifier: {result['action']} {result['tool_name']}")
+                logger.info("RuleClassifier: retrieve (policy question)")
+                return result
+
+            # Step 5: nothing about banking -> politely decline
+            result.update({"category": "general", "action": "out_of_scope", "tool_name": "none"})
+            logger.info("RuleClassifier: out_of_scope")
             return result
 
-        # Step 4: banking words but no tool -> search the knowledge base
-        if SUPPORT_KEYWORD_PATTERN.search(message):
-            category = "charges" if any(k in message for k in ("charge", "fee", "penalty")) else "general"
-            result.update({"category": category, "action": "retrieve", "tool_name": "none"})
-            logger.info("RuleClassifier: retrieve (policy question)")
-            return result
-
-        # Step 5: nothing about banking -> politely decline
-        result.update({"category": "general", "action": "out_of_scope", "tool_name": "none"})
-        logger.info("RuleClassifier: out_of_scope")
-        return result
-
+        except Exception as e:
+            logger.error(f"Error in RuleClassifier: {str(e)}")
+            raise CustomException("RuleClassifier Failed", e)
 
 def rule_classify(ticket: str):
     return RuleClassifier().classify(ticket)

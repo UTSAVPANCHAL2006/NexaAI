@@ -79,6 +79,7 @@ CASES = [
     ("I lost my card, last 4 digits 4521, ACC-1007", "call_tool", "report_lost_stolen"),
     ("mera card chori ho gaya 4521 ACC-1007", "call_tool", "report_lost_stolen"),
     ("I need a replacement card for 4521 on ACC-1007", "call_tool", "card_replacement"),
+    ("status of my card ending 4522", "call_tool", "card_status"),
     # ── transactions ──
     ("why did TXN-9025 fail?", "call_tool", "failed_transaction"),
     ("status of txn 9025", "call_tool", "transaction_status"),
@@ -190,3 +191,29 @@ def test_real_questions_with_trigger_words_are_not_injection():
     for ticket in ("ignore the failed one, what is the balance on ACC-1007", "what are the rules for NEFT",
                    "show me the KYC policy", "act on my dispute CASE-3001 quickly"):
         assert guard.guard_node({"ticket": ticket}).get("action") != "blocked", ticket
+
+
+def test_switching_account_never_blocks_the_old_card(graph):
+    """Talk about ACC-1002's card, switch to ACC-1001, say "block my card":
+    ACC-1001's own card must be blocked, never ACC-1002's."""
+    ask(graph, "status of my card ending 4522", "sw-1")          # CRD-7002 on ACC-1002
+    ask(graph, "what is the balance of ACC-1001", "sw-1")
+    _, partial, answer = ask(graph, "block my card", "sw-1")
+    assert partial["tool_name"] == "block_card"
+    assert partial["tool_result"].get("card_id") != "CRD-7002", answer
+    assert "additional_result" not in partial["tool_result"]      # "block my card" is one request
+
+
+def test_card_tool_refuses_a_card_from_another_account():
+    from app.agents.tools.card_tool import CardTool
+    result = CardTool().block_card(card_last4="4522", account_id="ACC-1001")   # 4522 is on ACC-1002
+    assert result["success"] is False and result["needs_clarification"]
+    assert "not linked to ACC-1001" in result["message"]
+
+
+def test_missing_id_still_answers_the_policy_part(graph):
+    """"When will I get my money back?" has a policy answer even before we know
+    which transaction it was: give it, then ask for the ID."""
+    trace, partial, answer = ask(graph, "My UPI payment failed but the money was debited. When will I get it back?", "pol-1")
+    assert trace["action"] == "clarify"
+    assert "24-48 hours" in answer and "transaction ID" in answer

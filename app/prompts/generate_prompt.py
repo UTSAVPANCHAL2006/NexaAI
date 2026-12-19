@@ -16,6 +16,8 @@ Instructions:
 - If tool_result has additional_result, the customer asked two things: answer both, one short paragraph each.
 - If tool_result has mutation=True, clearly confirm what was updated (blocked card, replacement requested, new case ID).
 - If action is "clarify", ask politely for the missing account ID, card last 4, UTR/TXN id, customer id, or case id.
+  If the customer also asked a general question that the documents answer (for example "when will I get
+  my money back?"), answer that first in one or two sentences, then ask for the ID to check their case.
 - Card limit changes/modifications cannot be applied directly in chat; direct the customer to the mobile app, net banking, or branch to modify limits.
 - CRD-XXXX and the matching last-4 digits refer to the same card; do not say there was a "misunderstanding" when both match our records.
 - For KYC, report tool_result fields (status, missing documents, tier) accurately; do not refuse after the customer supplied user_id.

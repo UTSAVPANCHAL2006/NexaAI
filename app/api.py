@@ -2,7 +2,7 @@ import time
 
 from fastapi import FastAPI
 from fastapi.responses import PlainTextResponse, StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.config.config import (
     OPENAI_API_KEY,
@@ -42,6 +42,13 @@ from app.agents.tools.ticket_tool import TicketTool
 from app.agents.tools.user_tool import UserTool
 
 from app.middleware.rate_limiter import RateLimitMiddleware
+from app.common.logger import get_logger
+
+logger = get_logger(__name__)
+
+# Shown to the customer when something breaks inside the agent. The real error
+# (with file paths and stack trace) goes to the server log only.
+SAFE_ERROR = "Sorry, something went wrong on our side. Please try again in a moment."
 
 if not OPENAI_API_KEY:
     raise RuntimeError(
@@ -154,8 +161,9 @@ app.add_middleware(
 
 
 class ChatRequest(BaseModel):
-    ticket: str
-    thread_id: str
+    # A support message is short. The limit stops a huge paste from burning tokens.
+    ticket: str = Field(min_length=1, max_length=2000)
+    thread_id: str = Field(min_length=1, max_length=100)
 
 
 @app.get("/health")
@@ -187,9 +195,8 @@ def chat_endpoint(request: ChatRequest):
                 ticket=request.ticket, thread_id=request.thread_id, callbacks=callbacks
             )
     except Exception as e:
-        import traceback
-        print(f"Agent error: {e}\n{traceback.format_exc()}")
-        return PlainTextResponse(f"Agent error: {e}", status_code=500)
+        logger.exception(f"Agent error for thread {request.thread_id}: {e}")
+        return PlainTextResponse(SAFE_ERROR, status_code=500)
 
     plan_ms = round((time.perf_counter() - plan_started) * 1000)
     t = graph.trace(partial)
@@ -210,8 +217,7 @@ def chat_endpoint(request: ChatRequest):
         try:
             yield from graph.stream_answer(config, partial)
         except Exception as e:
-            import traceback
-            print(f"Streaming error: {e}\n{traceback.format_exc()}")
-            yield f"\n\n[Error: {e}]"
+            logger.exception(f"Streaming error for thread {request.thread_id}: {e}")
+            yield f"\n\n{SAFE_ERROR}"
 
     return StreamingResponse(token_stream(), media_type="text/plain; charset=utf-8", headers=headers)

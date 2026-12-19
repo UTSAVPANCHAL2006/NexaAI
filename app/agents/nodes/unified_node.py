@@ -26,18 +26,26 @@ class UnifiedClassifierNode:
     def __init__(self, llm):
         self.llm = llm
 
-    def with_previous_question(self, state: Agentstate):
-        """For the rule fallback only. A short reply like "water ?" answers our
-        last question, so classify it together with the customer's previous
-        message ("recent bill payment of ACC-1012 water ?")."""
+    def rule_fallback(self, state: Agentstate):
+        """Keyword classifier, used only when the LLM call failed.
+
+        A short reply like "water ?" answers our last question, so if the
+        message has no intent of its own, classify it together with the
+        customer's previous message ("recent bill payment of ACC-1012 water ?").
+        "block my card" is short too, but it is a full request, so it is
+        classified on its own.
+        """
         ticket = state["ticket"]
-        if len(ticket.split()) > 4:
-            return ticket
+        result = rule_classify(ticket)
+        has_own_intent = result["action"] in ("call_tool", "respond", "escalate")
+        if has_own_intent or len(ticket.split()) > 4:
+            return result
 
         earlier = [m.content for m in state.get("messages", [])[:-1] if getattr(m, "type", "") == "human"]
         if earlier:
-            return f"{earlier[-1]} {ticket}"
-        return ticket
+            logger.info("UnifiedClassifierNode: short follow-up, joined with previous message")
+            return rule_classify(f"{earlier[-1]} {ticket}")
+        return result
 
     def unified_node(self, state: Agentstate):
         try:
@@ -61,7 +69,7 @@ class UnifiedClassifierNode:
                 # Groq can fail with "Failed to generate JSON", a timeout or a
                 # rate limit. Don't crash the chat: use the keyword classifier.
                 logger.warning(f"LLM classifier failed, using rule fallback: {e}")
-                result = UnifiedClassificationSchema(**rule_classify(self.with_previous_question(state)))
+                result = UnifiedClassificationSchema(**self.rule_fallback(state))
 
             logger.info(
                 f"UnifiedClassifierNode result: category={result.category}, "
@@ -121,6 +129,15 @@ class UnifiedClassifierNode:
                         card_last4 = matches[-1].group(1)
             if card_last4:
                 updates["card_last4"] = str(card_last4).strip()
+
+            # Customer moved to another account and did not name a card in this
+            # message: forget the old card. Otherwise "block my card" after
+            # switching from ACC-1002 to ACC-1001 would block ACC-1002's card.
+            previous_account = state.get("account_id")
+            new_account = updates.get("account_id", previous_account)
+            card_in_this_message = card_last4 and str(card_last4).strip() in ticket
+            if new_account != previous_account and not card_in_this_message:
+                updates["card_last4"] = None
 
             txn_id = result.txn_id
             if not txn_id:

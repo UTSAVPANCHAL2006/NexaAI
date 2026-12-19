@@ -100,3 +100,27 @@ def test_kyc_user_resolution_from_account():
 def test_api_syntax():
     ast.parse(Path("app/api.py").read_text())
     assert "graph = AgentGraph" in Path("app/api.py").read_text()
+
+
+def test_docker_compose_is_valid_and_points_at_real_files():
+    """A broken compose file silently breaks every deploy."""
+    import yaml
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    compose = yaml.safe_load((root / "docker-compose.yml").read_text())
+    assert {"api", "redis", "qdrant"} <= set(compose["services"])
+    for name, service in compose["services"].items():
+        command = service.get("command", "")
+        if "app." in command:  # e.g. "uvicorn app.api:app"
+            module = command.split("app.", 1)[1].split(":", 1)[0]
+            assert (root / "app" / f"{module}.py").exists(), (name, command)
+
+
+def test_docker_image_keeps_the_knowledge_base():
+    """.dockerignore drops *.md (README); the knowledge base must be added back."""
+    from pathlib import Path
+
+    lines = (Path(__file__).resolve().parents[1] / ".dockerignore").read_text().splitlines()
+    if "*.md" in lines:
+        assert "!support-agent-data/**/*.md" in lines[lines.index("*.md"):]

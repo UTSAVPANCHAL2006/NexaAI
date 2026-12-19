@@ -32,5 +32,10 @@ graph.png
 tests/
 .pytest_cache/
 
-# Docs
+# Docs (README etc.). The knowledge base is also Markdown and the RAG
+# retriever needs it inside the image, so it is added back below.
 *.md
+!support-agent-data/**/*.md
+
+# Local virtualenv (the image installs its own packages)
+.venv/

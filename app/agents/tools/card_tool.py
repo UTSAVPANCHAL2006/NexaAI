@@ -47,7 +47,19 @@ class CardTool:
         if card_last4:
             matches = self.find_by_last4(card_last4, account_id)
             if len(matches) == 1:
-                return matches[0][0], matches[0][1], None
+                cid, card = matches[0]
+                # Safety net: the card must belong to the account we are talking
+                # about. Never block / replace another account's card by mistake.
+                if account_id and card.get("account_id") != str(account_id).strip().upper():
+                    return None, None, {
+                        "success": False,
+                        "needs_clarification": True,
+                        "message": (
+                            f"The card ending {card_last4} is not linked to {str(account_id).strip().upper()}. "
+                            "Please confirm the account ID and card last 4 digits, so I act on the right card."
+                        ),
+                    }
+                return cid, card, None
             if len(matches) > 1:
                 return None, None, {
                     "success": False,

@@ -280,6 +280,9 @@ export default function LiveChatCopilot() {
           } catch {}
           throw new Error(`You're sending messages quickly — please try again in ${wait}s.`);
         }
+        if (res.status === 422) {
+          throw new Error('That message is too long. Please keep it under 2000 characters.');
+        }
         if (!res.ok || !res.body) {
           const detail = await res.text().catch(() => '');
           throw new Error(
@@ -483,6 +486,7 @@ export default function LiveChatCopilot() {
           }}
         >
           <textarea
+            maxLength={2000}
             ref={inputRef}
             rows={1}
             value={input}

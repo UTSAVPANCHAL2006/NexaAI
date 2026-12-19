@@ -123,7 +123,7 @@ irrelevant to the question by design.
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest tests -q     # 91 tests, no API keys needed
+.venv/bin/python -m pytest tests -q     # 99 tests, no API keys needed
 ```
 
 They cover routing, multi-turn memory, PII masking, rate limiting, demo isolation, the

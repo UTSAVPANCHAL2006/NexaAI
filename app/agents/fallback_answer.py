@@ -73,47 +73,73 @@ class FallbackAnswer:
                 parts.append(f"{key.replace('_', ' ')}: {self.format_value(value)}")
         return "; ".join(p for p in parts if p)
 
+    def policy_snippet(self, text: str, question: str, limit: int = 300):
+        """The one or two lines of a policy chunk that share the most words with the question."""
+        words = {w for w in question.lower().split() if len(w) > 3}
+        lines = [" ".join(line.strip("-*# ").split()) for line in text.splitlines() if len(line.strip()) > 20]
+        if not lines:
+            return ""
+        best = max(range(len(lines)), key=lambda i: len(words & set(lines[i].lower().split())))
+        # An FAQ question matches best, but the customer needs the answer under it
+        if lines[best].endswith("?") and best + 1 < len(lines):
+            best += 1
+        return lines[best][:limit]
+
     def build_answer(self, partial: dict):
-        action = partial.get("action")
-        logger.info(f"FallbackAnswer used for action={action}")
+        try:
+            action = partial.get("action")
+            logger.info(f"FallbackAnswer used for action={action}")
 
-        if action == "respond":
-            return GREETING_REPLY
-        if action == "escalate":
-            return ESCALATE_REPLY
-        if action == "out_of_scope":
-            return SCOPE_REPLY
+            if action == "respond":
+                return GREETING_REPLY
+            if action == "escalate":
+                return ESCALATE_REPLY
+            if action == "out_of_scope":
+                return SCOPE_REPLY
 
-        # Step 1: answer from the tool result
-        result = {k: v for k, v in (partial.get("tool_result") or {}).items() if k != "unknown_tool"}
-        if result:
-            lines = []
-            if result.get("message"):
-                lines.append(str(result["message"]))
+            # Step 1: answer from the tool result
+            result = {k: v for k, v in (partial.get("tool_result") or {}).items() if k != "unknown_tool"}
+            if result:
+                lines = []
+                if result.get("message"):
+                    lines.append(str(result["message"]))
 
-            facts = self.format_facts(result)
-            if facts and not result.get("needs_clarification"):
-                lines.append(f"Here is what I found: {facts}.")
+                facts = self.format_facts(result)
+                if facts and not result.get("needs_clarification"):
+                    lines.append(f"Here is what I found: {facts}.")
 
-            extra = result.get("additional_result")  # second tool (also_tool)
-            if isinstance(extra, dict) and self.format_facts(extra):
-                lines.append(f"Also: {self.format_facts(extra)}.")
+                extra = result.get("additional_result")  # second tool (also_tool)
+                if isinstance(extra, dict) and self.format_facts(extra):
+                    lines.append(f"Also: {self.format_facts(extra)}.")
 
-            if lines:
-                return "\n\n".join(lines)
+                # We had to ask for an ID: still share the matching policy line
+                docs = partial.get("documents") or []
+                if result.get("needs_clarification") and docs and partial.get("action") == "clarify":
+                    policy = self.policy_snippet(docs[0].page_content, partial.get("ticket", ""))
+                    if policy:
+                        lines.insert(0, f"From our policy: {policy}")
 
-        # Step 2: customer only shared an ID (PAN, Aadhaar...) with no question
-        if action == "retrieve" and partial.get("pii_masked"):
-            return PII_ONLY_REPLY
+                if lines:
+                    return "\n\n".join(lines)
 
-        # Step 3: answer from the top retrieved policy document
-        docs = partial.get("documents") or []
-        if docs:
-            text = " ".join(docs[0].page_content.split())
-            return f"From our banking policies: {text[:600]}"
+            # Step 2: customer only shared an ID (PAN, Aadhaar...) with no question
+            if action == "retrieve" and partial.get("pii_masked"):
+                return PII_ONLY_REPLY
 
-        # Step 4: nothing to answer from
-        return TROUBLE_REPLY
+            # Step 3: answer from the top retrieved policy document
+            docs = partial.get("documents") or []
+            if docs:
+                text = " ".join(docs[0].page_content.split())
+                return f"From our banking policies: {text[:600]}"
+
+            # Step 4: nothing to answer from
+            return TROUBLE_REPLY
+
+        except Exception as e:
+            # This runs when the LLM has already failed. Raising here would show
+            # the customer an error, so log it and return a safe message.
+            logger.error(f"Error in FallbackAnswer: {str(e)}")
+            return TROUBLE_REPLY
 
 
 def fallback_answer(partial: dict):

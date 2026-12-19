@@ -3,7 +3,7 @@ const metrics = [
   { v: '0.89', k: 'Hallucination', note: 'DeepEval, LLM judge' },
   { v: '1.00', k: 'Contextual precision', note: 'retrieval cases' },
   { v: '0.03 ms', k: 'Guard per message', note: 'regex, no model' },
-  { v: '91', k: 'Tests', note: 'run without API keys' },
+  { v: '99', k: 'Tests', note: 'run without API keys' },
 ];
 
 const failures = [
@@ -13,6 +13,8 @@ const failures = [
   ['Qdrant is unreachable', 'Retrieval drops to BM25; /health says so'],
   ['Redis is unreachable', 'Rate limiter lets requests through'],
   ['Two cards end in 4521', 'Asks which account instead of guessing'],
+  ["Card belongs to another account", 'Refuses to block it and asks to confirm'],
+  ['Any crash inside the agent', 'Customer sees a short apology; the trace goes to the log'],
 ];
 
 export default function EngineeringSection() {
