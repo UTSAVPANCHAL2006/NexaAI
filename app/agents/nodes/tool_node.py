@@ -1,4 +1,4 @@
-from app.agents.state import Agentstate
+from app.agents.state import AgentState
 from app.agents.tools.account_tool import AccountTool
 from app.agents.tools.card_tool import CardTool
 from app.agents.tools.transaction_tool import TransactionTool
@@ -93,7 +93,7 @@ def normalize_id(value: str | None) -> str | None:
     return stripped or None
 
 
-def card_ref(state: Agentstate):
+def card_ref(state: AgentState):
     card_id = None
     card_last4 = normalize_id(state.get("card_last4"))
     order_ref = normalize_id(state.get("account_id"))
@@ -104,7 +104,7 @@ def card_ref(state: Agentstate):
 
 class ToolNode:
 
-    def resolve_user_id(self, state: Agentstate) -> str | None:
+    def resolve_user_id(self, state: AgentState) -> str | None:
         uid = normalize_id(state.get("user_id"))
         if uid:
             return uid.lower()
@@ -137,11 +137,11 @@ class ToolNode:
         self.retriever = retriever
 
     @staticmethod
-    def session_account(state: Agentstate) -> str | None:
+    def session_account(state: AgentState) -> str | None:
         acc = normalize_id(state.get("account_id"))
         return acc.upper() if acc and acc.upper().startswith("ACC-") else None
 
-    def resolve_card_ref(self, state: Agentstate):
+    def resolve_card_ref(self, state: AgentState):
         card_id, card_last4 = card_ref(state)
         if card_id or card_last4:
             return card_id, card_last4, None
@@ -166,9 +166,9 @@ class ToolNode:
                     "linked_cards": linked,
                 }
         return None, None, None
-        
-        
-    def tool_node(self, state: Agentstate):
+
+
+    def tool_node(self, state: AgentState):
         """Runs the classifier's tool, plus also_tool when one message asked
         for two kinds of live data ("KYC pending on ACC-1007, and card limit?")."""
         out = self._run_tool(state)
@@ -181,7 +181,7 @@ class ToolNode:
                                       "additional_result": {"tool": also, **extra_result}}
         return out
 
-    def _run_tool(self, state: Agentstate):
+    def _run_tool(self, state: AgentState):
         try:
             tool_name = state["tool_name"]
             if tool_name == "check_ticket_status":
@@ -380,7 +380,7 @@ class ToolNode:
                 "tool_result": result,
                 "documents": docs,
             }
-            
+
         except Exception as e:
             logger.error(f"Error in ToolNode executing {state.get('tool_name')}: {str(e)}")
-            raise CustomException(f"ToolNode Failed", e)
+            raise CustomException("ToolNode Failed", e)

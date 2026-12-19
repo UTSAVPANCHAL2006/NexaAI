@@ -53,7 +53,7 @@ def run_evaluation():
     base_dir = os.path.dirname(os.path.dirname(__file__))
     dataset_path = os.path.join(base_dir, "tests", "eval_dataset.json")
     dataset = load_dataset(dataset_path)
-    dataset = dataset[:50] 
+    dataset = dataset[:50]
     # Initialize OpenAI as the evaluator judge (OPENAI_EVAL_MODEL)
     evaluator_llm = OpenAIEvaluator()
 
@@ -75,7 +75,6 @@ def run_evaluation():
     print(f"Running LangGraph agent on {total} queries...")
     for idx, item in enumerate(dataset):
         thread_id = str(uuid.uuid4())
-        config = {"configurable": {"thread_id": thread_id}}
 
         # If this test case depends on a previous turn (multi-turn entity persistence),
         # replay the previous message first in the same thread before the real input.
@@ -217,7 +216,7 @@ def run_evaluation():
 
     with open(os.path.join(base_dir, "tests", "node_eval_results.json"), "w") as f:
         json.dump(node_results, f, indent=2)
-    print(f"\nDetailed node-level results saved to tests/node_eval_results.json")
+    print("\nDetailed node-level results saved to tests/node_eval_results.json")
 
     # ---- Run DeepEval semantic quality metrics on final responses ----
     print("\n" + "=" * 60)

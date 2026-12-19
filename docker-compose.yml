@@ -51,6 +51,52 @@ services:
       start_period: 60s
     restart: unless-stopped
 
+volumes:
+      - qdrant_data:/qdrant/storage
+    restart: unless-stopped
+
+  redis:
+    image: redis/redis-stack:latest
+    container_name: support_redis
+    ports:
+      - "6379:6379"
+      - "8001:8001"
+    volumes:
+      - redis_data:/data
+    restart: unless-stopped
+
+  api:
+    build: .
+    container_name: support_api
+    command: uvicorn app.api:app --host 0.0.0.0 --port 8000
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    environment:
+      - REDIS_URL=redis://redis:6379
+      # Uses Qdrant Cloud if QDRANT_URL is set in .env, else the local container
+      - QDRANT_URL=${QDRANT_URL:-http://qdrant:6333}
+    volumes:
+      - ./app:/app/app
+      - ./support-agent-data:/app/support-agent-data
+    depends_on:
+      - redis
+      - qdrant
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import json,urllib.request; r=urllib.request.urlopen('http://127.0.0.1:8000/health',timeout=5); d=json.load(r); exit(0 if d.get('status')=='ok' else 1)",
+        ]
+      interval: 20s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+    restart: unless-stopped
+
   ui:
     build: .
     container_name: support_ui

@@ -14,5 +14,4 @@ uvicorn
 redis
 qdrant-client
 pydantic
-streamlit
 requests

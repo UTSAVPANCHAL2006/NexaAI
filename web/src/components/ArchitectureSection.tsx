@@ -1,12 +1,12 @@
 const steps = [
   {
     title: 'Guard',
-    body: 'Regex + keyword filter blocks prompt injection and off-topic requests before any model is called.',
+    body: 'Masks card numbers, Aadhaar, PAN and OTPs, then blocks prompt injection and off-topic requests. Regex only.',
     tag: '0 LLM calls',
   },
   {
     title: 'Classify + extract',
-    body: 'One structured call returns intent, urgency, sentiment, the tool to run, and every ID in the message.',
+    body: 'One structured call returns the intent, the tool to run (from a fixed list of 20) and every ID in the message.',
     tag: '1 fast LLM call',
   },
   {
@@ -31,9 +31,9 @@ export default function ArchitectureSection() {
     <section id="how" className="section">
       <div className="section-head">
         <span className="eyebrow">How it works</span>
-        <h2 className="h2">A deterministic graph, not a chatbot guessing.</h2>
+        <h2 className="h2">The model picks a branch. The code owns the edges.</h2>
         <p className="lede" style={{ marginTop: 14 }}>
-          Each message moves through a LangGraph state machine. Only the steps that need a model use one.
+          Each message moves through a LangGraph state machine. Two steps call a model; the rest are plain, tested code.
         </p>
       </div>
 

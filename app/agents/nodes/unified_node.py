@@ -2,7 +2,7 @@ import re
 
 from app.schema.unified_schema import UnifiedClassificationSchema
 from app.prompts.unified_prompt import UNIFIED_PROMPT
-from app.agents.state import Agentstate
+from app.agents.state import AgentState
 from app.agents.session_context import format_session_context
 from app.common.logger import get_logger
 from app.agents.nodes.rule_classifier import rule_classify
@@ -25,7 +25,7 @@ class UnifiedClassifierNode:
     def __init__(self, llm):
         self.llm = llm
 
-    def _classify_with_llm(self, state: Agentstate) -> UnifiedClassificationSchema:
+    def _classify_with_llm(self, state: AgentState) -> UnifiedClassificationSchema:
         structured_llm = self.llm.with_structured_output(
             UnifiedClassificationSchema, method="json_schema"
         )
@@ -36,7 +36,7 @@ class UnifiedClassifierNode:
             "history": state.get("messages", [])[-4:],
         })
 
-    def unified_node(self, state: Agentstate):
+    def unified_node(self, state: AgentState):
         logger.info("UnifiedClassifierNode started")
         ticket = state["ticket"]
         try:

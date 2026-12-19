@@ -30,14 +30,14 @@ class BM25:
     def create_retriever(self, documents):
         try:
             logger.info("Creating BM25 Retriever")
-            
+
             retriever = BM25Retriever.from_documents(documents, preprocess_func=tokenize)
             retriever.k = 2
-            
+
             logger.info("BM25 Retriever created successfully")
-            
+
             return retriever
-        
+
         except Exception as e:
             logger.error("Failed to create BM25 Retriever")
             raise CustomException(e)

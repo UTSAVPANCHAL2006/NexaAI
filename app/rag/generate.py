@@ -1,7 +1,5 @@
 from app.common.logger import get_logger
-from app.common.custom_exception import CustomException
 
-from app.rag.llm import LLM
 
 logger = get_logger(__name__)
 
@@ -55,7 +53,7 @@ class Generator:
         response = chain.invoke(payload)
 
         return response
-        
+
     def stream_generate(
         self,
         ticket: str,

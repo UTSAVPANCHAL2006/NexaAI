@@ -20,7 +20,7 @@ class UnifiedClassificationSchema(BaseModel):
     action: Literal["retrieve", "call_tool", "clarify", "escalate", "respond"] = Field(description="One of: retrieve, call_tool, clarify, escalate, respond")
     tool_name: ToolName = Field(description="The tool to run for call_tool; none otherwise")
     also_tool: ToolName = Field(default="none", description="A second tool when ONE message asks for two kinds of live data (e.g. KYC status AND card limits); none otherwise")
-    
+
     # Entity extraction
     case_id: Optional[str] = Field(default=None, description="Case ID (CASE-XXXX) if present, otherwise null")
     account_id: Optional[str] = Field(default=None, description="Account ID (ACC-XXXX) or Card ID (CRD-XXXX) if present, otherwise null")

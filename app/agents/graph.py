@@ -1,8 +1,8 @@
 import re
 from langgraph.graph import StateGraph, START, END
-from app.agents.state import Agentstate
+from app.agents.state import AgentState
 from app.agents.nodes.retriever_node import RetrieverNode
-from app.agents.nodes.generater_node import Generatenode
+from app.agents.nodes.generator_node import GeneratorNode
 from app.agents.nodes.unified_node import UnifiedClassifierNode
 from app.agents.nodes.tool_node import ToolNode
 from app.agents.nodes.guard_node import GuardNode
@@ -88,17 +88,17 @@ def fallback_answer(partial: dict) -> str:
 
 
 class AgentGraph:
-    
+
     def __init__(self, retriever, generator, classify, llm, account_tool, card_tool, transaction_tool, kyc_tool, ticket_tool, user_tool):
-        
+
         self.generator = generator  # keep reference for direct streaming
-        self.graph_builder = StateGraph(Agentstate)
-        
+        self.graph_builder = StateGraph(AgentState)
+
         fast_llm = classify or llm
         self.graph_builder.add_node("guard", GuardNode().guard_node)
         self.graph_builder.add_node("unified_classifier", UnifiedClassifierNode(fast_llm).unified_node)
         self.graph_builder.add_node("retriever", RetrieverNode(retriever).retriever_node)
-        self.graph_builder.add_node("generator", Generatenode(generator).generate_node)
+        self.graph_builder.add_node("generator", GeneratorNode(generator).generate_node)
         self.graph_builder.add_node("tool", ToolNode(account_tool, card_tool, transaction_tool, kyc_tool, ticket_tool, user_tool, retriever=retriever).tool_node)
 
         self.graph_builder.add_edge(START, "guard")
@@ -108,14 +108,14 @@ class AgentGraph:
         self.graph_builder.add_edge("tool", "generator")
         self.graph_builder.add_edge("generator", END)
 
-        
+
         # In-process memory: works on any Redis provider (no FT.* required)
         # State persists for the lifetime of the server process per thread_id.
         memory = MemorySaver()
         self.graph = self.graph_builder.compile(checkpointer=memory)
-        
-        
-      
+
+
+
     def _build_initial_state(self, ticket: str, config: dict) -> dict:
         """Build initial state carrying forward entity IDs from Redis checkpoint."""
         current_state = self.graph.get_state(config).values

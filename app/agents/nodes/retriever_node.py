@@ -1,15 +1,15 @@
-from app.agents.state import Agentstate
+from app.agents.state import AgentState
 from app.common.logger import get_logger
 from app.common.custom_exception import CustomException
 
 logger = get_logger(__name__)
 
 class RetrieverNode:
-    
+
     def __init__(self,retriever):
         self.retriever = retriever
-        
-    def retriever_node(self, state: Agentstate):
+
+    def retriever_node(self, state: AgentState):
         try:
             ticket = state["ticket"]
             logger.info(f"RetrieverNode started with query: {ticket[:50]}...")
@@ -26,4 +26,4 @@ class RetrieverNode:
             }
         except Exception as e:
             logger.error(f"Error in RetrieverNode: {str(e)}")
-            raise CustomException(f"RetrieverNode Failed", e)
+            raise CustomException("RetrieverNode Failed", e)

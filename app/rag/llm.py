@@ -24,13 +24,13 @@ class LLM:
         except Exception as e:
             logger.exception("Failed to load LLM.")
             raise CustomException(e)
-        
-        
-        
+
+
+
     def prompt(self):
         try:
             logger.info("Creating Prompt Template")
-            
+
             prompt = ChatPromptTemplate.from_messages(
                 [
                     (
@@ -52,9 +52,9 @@ class LLM:
                 ]
             )
             return prompt
-        
+
         except Exception as e:
             logger.exception("Failed to create prompt.")
             raise CustomException(e)
-        
-    
+
+

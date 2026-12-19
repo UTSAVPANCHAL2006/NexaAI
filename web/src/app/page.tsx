@@ -4,6 +4,7 @@ import CapabilitiesSection from '@/components/CapabilitiesSection';
 import ArchitectureSection from '@/components/ArchitectureSection';
 import DemoSection from '@/components/DemoSection';
 import APISection from '@/components/APISection';
+import EngineeringSection from '@/components/EngineeringSection';
 import Footer from '@/components/Footer';
 
 export default function HomePage() {
@@ -15,6 +16,7 @@ export default function HomePage() {
           <HeroSection />
           <CapabilitiesSection />
           <ArchitectureSection />
+          <EngineeringSection />
           <DemoSection />
           <APISection />
         </main>

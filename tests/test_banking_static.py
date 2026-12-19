@@ -97,8 +97,6 @@ def test_kyc_user_resolution_from_account():
     assert kyc["tool_result"]["success"]
 
 
-def test_streamlit_and_api_syntax():
-    ast.parse(Path("app/main.py").read_text())
+def test_api_syntax():
     ast.parse(Path("app/api.py").read_text())
-    assert "Intelligent Banking" in Path("app/main.py").read_text()
     assert "graph = AgentGraph" in Path("app/api.py").read_text()

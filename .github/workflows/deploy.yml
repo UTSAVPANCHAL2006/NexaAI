@@ -21,26 +21,31 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Deploy to EC2 via SSH Action
-        uses: appleboy/ssh-action@v1.0.3
+        uses: appleboy/ssh-action@v1.2.0
         with:
           host: ${{ secrets.EC2_HOST }}
           username: ${{ secrets.EC2_USERNAME }}
           key: ${{ secrets.EC2_SSH_KEY }}
+          command_timeout: 20m
           script: |
-            # Navigate to the project directory
+            set -euo pipefail
             cd ~/support-agent
-            
-            # Pull the latest code from GitHub
-            git pull origin main
-            
-            # Create the .env file dynamically from GitHub Secrets
-            echo "${{ secrets.ENV_FILE }}" > .env
-            
-            # Stop existing containers
-            docker-compose down
-            
-            # Rebuild and start the containers seamlessly
-            docker-compose up --build -d
-            
-            # Clean up dangling images to save space
+
+            # Match origin exactly; a hand edit on the server must not block deploys.
+            git fetch origin main
+            git reset --hard origin/main
+
+            printf '%s\n' "${{ secrets.ENV_FILE }}" > .env
+
+            # Docker Compose v2 ships as "docker compose"; older hosts have "docker-compose".
+            if docker compose version >/dev/null 2>&1; then DC="docker compose"; else DC="docker-compose"; fi
+            $DC up --build -d --remove-orphans
+
+            # Fail the job if the API does not come up healthy.
+            for i in $(seq 1 30); do
+              if curl -fsS http://localhost:8000/health >/dev/null; then echo "API healthy"; break; fi
+              if [ "$i" = 30 ]; then $DC logs --tail 80 api; exit 1; fi
+              sleep 5
+            done
+
             docker image prune -f

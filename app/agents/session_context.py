@@ -1,7 +1,7 @@
-from app.agents.state import Agentstate
+from app.agents.state import AgentState
 
 
-def format_session_context(state: Agentstate) -> str:
+def format_session_context(state: AgentState) -> str:
     parts = []
     if state.get("account_id"):
         parts.append(f"account_id={state['account_id']}")

@@ -3,13 +3,13 @@ from datetime import datetime
 
 from app.config.config import TICKETS_PATH , RESOLVED_TICKETS_FILE
 from app.agents.tools.persist import SessionScoped, save_json
-        
+
 class TicketTool:
-    
+
     def __init__(self):
         with open(TICKETS_PATH,"r") as f:
             self._tickets = SessionScoped(json.load(f))
-            
+
         with open(RESOLVED_TICKETS_FILE,"r") as f:
             self.resolved_tickets_list = json.load(f)
             self.resolved_tickets = {t["ticket_id"]: t for t in self.resolved_tickets_list}
@@ -21,11 +21,11 @@ class TicketTool:
 
     def save_tickets(self):
         save_json(TICKETS_PATH, self.tickets)
-        
+
     def get_tickets(self, ticket_id: str):
-        
+
         ticket = self.tickets.get(ticket_id)
-        
+
         if ticket is None:
             resolved = self.resolved_tickets.get(ticket_id)
             if resolved:
@@ -34,23 +34,23 @@ class TicketTool:
                     "ticket": resolved,
                     "message": "This is a past resolved case.",
                 }
-                
+
             return {
                 "success" : False,
                 "message" : "Case Not Found"
             }
-            
+
         ticket_copy = ticket.copy()
         ticket_copy["ticket_id"] = ticket_id
         return {
             "success": True,
             "ticket": ticket_copy
         }
-    
+
     def check_ticket_status(self,ticket_id: str):
-        
+
         ticket = self.tickets.get(ticket_id)
-        
+
         if ticket is None:
             resolved = self.resolved_tickets.get(ticket_id)
             if resolved:
@@ -59,7 +59,7 @@ class TicketTool:
                     "status": "resolved",
                     "ticket": resolved
                 }
-                
+
             return {
                 "success": False,
                 "message": "Case not found."
@@ -110,4 +110,4 @@ class TicketTool:
             "status": "open",
             "ticket": record,
         }
-        
+

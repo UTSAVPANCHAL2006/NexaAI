@@ -1,16 +1,16 @@
-from app.agents.state import Agentstate
+from app.agents.state import AgentState
 from langchain_core.messages import AIMessage
 from app.common.logger import get_logger
 from app.common.custom_exception import CustomException
 
 logger = get_logger(__name__)
 
-class Generatenode:
-    
+class GeneratorNode:
+
     def __init__(self, generator):
         self.generator = generator
-        
-    def generate_node(self, state: Agentstate):
+
+    def generate_node(self, state: AgentState):
         try:
             logger.info("GenerateNode started")
 
@@ -43,7 +43,7 @@ class Generatenode:
                 "response": response.content,
                 "messages": [AIMessage(content=response.content)],
             }
-            
+
         except Exception as e:
             logger.error(f"Error in GenerateNode: {str(e)}")
-            raise CustomException(f"GenerateNode Failed", e)
+            raise CustomException("GenerateNode Failed", e)

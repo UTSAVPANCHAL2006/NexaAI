@@ -1,305 +1,169 @@
-# NexaBank AI — Intelligent Customer Support Agent
+# NexaAI
 
-[![Python 3.12](https://img.shields.io/badge/Python-3.12-blue.svg)](https://www.python.org/)
-[![FastAPI](https://img.shields.io/badge/FastAPI-0.115-green.svg)](https://fastapi.tiangolo.com/)
-[![LangGraph](https://img.shields.io/badge/LangGraph-0.3-orange.svg)](https://langchain-ai.github.io/langgraph/)
-[![Qdrant](https://img.shields.io/badge/Qdrant-Cloud-red.svg)](https://qdrant.tech/)
-[![Redis](https://img.shields.io/badge/Redis-Stack%207.2-red.svg)](https://redis.io/)
-[![Next.js](https://img.shields.io/badge/Next.js-16-black.svg)](https://nextjs.org/)
+A banking support assistant built as a LangGraph agent. It decides, per message, whether to
+answer from policy documents, call a core-banking tool, ask for a missing ID, or hand the
+case to a person, and it streams a reply grounded in that evidence.
 
-An enterprise-grade, deterministic agentic support system for retail banking. Powered by **LangGraph state graphs**, **Hybrid RAG (Qdrant + BM25)**, **per-thread LangGraph checkpoint memory**, and **20 mock core-banking operations**.
+The bank is fictional: 30 accounts, their cards, transactions, KYC records and cases live in
+`support-agent-data/mock_db`, and nine policy documents plus past resolved tickets form the
+knowledge base.
 
----
+```text
+"Block the card ending 4521 on ACC-1007, I lost it"
 
-## 1. Project Overview
+guard        pass                       ~0.03 ms, no LLM
+classifier   card → call_tool           report_lost_stolen, card_last4=4521, account_id=ACC-1007
+tool         CRD-7007 blocked           case CASE-LS-4521
+generator    "Card ending 4521 has been reported lost and blocked. Your case reference is …"
+```
 
-NexaBank AI is an autonomous, production-oriented customer support engine designed specifically for retail banking institutions. It handles everyday banking customer requests including account balance lookups, emergency card freezes, failed transaction root-cause troubleshooting, KYC verification guidance, dispute ticket creation, and regulatory policy questions (NPCI UPI guidelines, NEFT cutoff timings, RBI chargeback rules).
-
-### Problem Statement
-Traditional rule-based banking chatbots are brittle, unable to maintain multi-turn context (e.g., remembering which account was referenced when the user says "block my card"), and prone to failure when complex intent routing is needed. Conversely, naive generative LLM wrappers suffer from hallucinations, high latency, security vulnerabilities (prompt injection), and lack deterministic state control.
-
-### Solution
-NexaBank AI solves this with a **deterministic 5-node LangGraph state machine**:
-1. **Rule-based Guard Node**: Rejects prompt injections and off-topic messages with whole-word keyword and regex checks — no LLM call.
-2. **Unified Classifier + Entity Extractor**: One structured-output call returns intent, urgency, sentiment, the action/tool to run, and every banking ID (`ACC-`, `CRD-`, `TXN-`, `CASE-`, `user_`), with typed regex fallbacks and session reuse.
-3. **Hybrid RAG Retriever**: 1536-d OpenAI `text-embedding-3-small` vectors in Qdrant plus BM25 keyword search (0.5 / 0.5 ensemble). Falls back to BM25-only if Qdrant is unreachable.
-4. **Core-Banking Tool Node**: 20 read and write operations across 6 domains, with clarification when an ID is missing or ambiguous.
-5. **Grounded Generator**: Prompted to answer only from tool results or retrieved documents and to show cards by last 4 digits; streams token by token.
-
----
-
-## 2. Main Features
-
-- **Multi-Turn Context Persistence**: Backed by a LangGraph `MemorySaver` checkpoint per `thread_id` (in-process). Follow-up phrases like *"What about its recent transactions?"* or *"Block that card"* resolve automatically.
-- **Deterministic Prompt Injection Guard**: Pattern-based security shield intercepting adversarial inputs without calling the LLM.
-- **Hybrid Vector + Keyword Search**: Dense semantic search combined with sparse lexical search to reliably retrieve exact banking clauses, fees, and past resolved cases.
-- **20 Banking Operations**:
-  - **Account Tools**: Balance inquiry, account details, recent transactions, spending summary.
-  - **Card Tools**: Card status lookup, emergency card freeze, report lost/stolen, replacement order.
-  - **Transaction Tools**: Transaction status, failure diagnostics, pending transfer tracking, duplicate check.
-  - **KYC Tools**: Verification status, missing document checklist, customer tier lookup.
-  - **Dispute & Case Tools**: Case status check, past resolved case lookup, customer dispute creation.
-  - **User Tools**: Customer profile retrieval.
-- **Token Streaming HTTP API**: FastAPI endpoint streaming text chunks directly to clients, with the agent's routing decision in `X-Agent-*` response headers (guard, action, category, tool, retrieved sources).
-- **Fixed-Window Rate Limiting**: Redis middleware limiting requests to 5 per 60 seconds per thread or IP (fails open if Redis is down).
-- **Comprehensive Quality Evaluation**: DeepEval evaluation suite measuring Answer Relevancy, Hallucination, and Contextual Precision with an LLM Judge.
-
----
-
-## 3. Technology Stack
-
-| Layer | Technologies |
-|---|---|
-| **Frontend Clients** | • Next.js 16 (React 19, TypeScript, Framer Motion)<br>• Streamlit 1.x (Alternative Python UI) |
-| **Backend API** | • FastAPI 0.115<br>• Uvicorn ASGI Server<br>• Starlette Middleware |
-| **Agent Framework** | • LangGraph 0.3 (StateGraph, Conditional Edges)<br>• LangChain Core / Community |
-| **Vector Database & Search** | • Qdrant Cloud or local (Cosine Similarity, 1536-D)<br>• Rank-BM25 (Sparse lexical search)<br>• LangChain EnsembleRetriever (0.5 / 0.5 weights) |
-| **Embedding Model** | • OpenAI `text-embedding-3-small` (1536-D) |
-| **LLM Engine** | • OpenAI `gpt-4o-mini` (Structured Outputs & Grounded Generation) |
-| **State Memory & Checkpointing** | • LangGraph `MemorySaver` (per-thread, in-process)<br>• Redis for rate limiting |
-| **Testing & Evaluation** | • Pytest (Unit & Integration tests)<br>• DeepEval (LLM evaluation metrics) |
-| **Observability & Tracing** | • Langfuse (Optional distributed tracing) |
-| **Infrastructure** | • Docker & Docker Compose |
-
----
-
-## 4. Architecture Diagram
+## How a request flows
 
 ```mermaid
-flowchart TD
-    User([Customer / Web UI]) -->|POST /chat| API[FastAPI :8000]
-    API -->|rate limit 5 req / 60 s| Redis[(Redis)]
-    API -->|prepare| Graph
-
-    subgraph Graph [LangGraph state machine]
-        START([START]) --> Guard[Guard\nrules, no LLM]
-        Guard -->|pass| Classify[Unified classifier\nintent + IDs, 1 LLM call]
-        Guard -->|blocked| Generator
-        Classify -->|retrieve| Retriever[Retriever\nQdrant + BM25]
-        Classify -->|call_tool| Tools[Tool node\n20 banking operations]
-        Classify -->|clarify / escalate / respond| Generator
-        Retriever --> Generator[Generator\ngrounded, streamed]
-        Tools --> Generator
-        Generator --> END([END])
-    end
-
-    Retriever <--> Qdrant[(Qdrant 1536-d)]
-    Tools <--> MockDB[(Mock JSON DB\naccounts, cards, txns, kyc, tickets, users)]
-    Graph <--> Memory[(MemorySaver\nper thread_id)]
-    API -->|X-Agent-* headers + streamed tokens| User
+flowchart LR
+    UI[Next.js chat] -->|/api/chat proxy| API[FastAPI /chat]
+    API --> RL{Redis<br/>5 req / 60 s}
+    RL --> G[guard<br/>regex, PII mask]
+    G -->|blocked| GEN
+    G --> C[classifier<br/>1 LLM call]
+    C -->|retrieve| R[retriever<br/>Qdrant + BM25]
+    C -->|call_tool| T[tool<br/>20 operations]
+    C -->|clarify · escalate · respond| GEN
+    R --> GEN[generator<br/>streamed]
+    T --> GEN
 ```
 
----
+1. **Rate limit.** Redis `INCR` + `EXPIRE`, fixed window, keyed by thread (IP if none). Returns
+   429 with `Retry-After`. If Redis is down the limiter lets requests through.
+2. **Guard** (`agents/nodes/guard_node.py`). Masks PII, blocks prompt-injection patterns and
+   anything that is not a banking question. Regex only, so it costs no tokens and takes
+   microseconds.
+3. **Classifier** (`agents/nodes/unified_node.py`). One structured-output call returns
+   category, action, tool, a second tool if the message asks two things, and every ID in the
+   message. Regex fills any ID the model missed.
+4. **Router.** A plain function on `state["action"]`; the edges are fixed in code, so the model
+   picks a branch but cannot invent one.
+5. **Tool or retriever.** Tools validate IDs and ask instead of guessing (two cards ending in
+   4521 → "which account?"). Policy questions go to the hybrid retriever.
+6. **Generator.** Answers only from the tool result or retrieved documents and streams tokens.
 
-## 5. Project Structure
+`graph.prepare()` runs steps 2–5 and stops before the generator (`interrupt_before`). The API
+puts that decision in `X-Agent-*` response headers, then streams the answer. That is how the
+UI shows which tool ran before the first word arrives.
 
-```
-.
-├── app/
-│   ├── agents/
-│   │   ├── nodes/
-│   │   │   ├── guard_node.py          # Zero-LLM injection & keyword filter
-│   │   │   ├── unified_node.py        # One-call intent classification + entity extraction
-│   │   │   ├── classify_node.py       # (legacy) separate intent classifier
-│   │   │   ├── entity_node.py         # (legacy) separate entity extractor
-│   │   │   ├── retriever_node.py      # Qdrant + BM25 hybrid search caller
-│   │   │   ├── tool_node.py           # Core-banking tool execution dispatcher
-│   │   │   └── generater_node.py      # Grounded LLM generator with PII masking
-│   │   ├── tools/
-│   │   │   ├── account_tool.py        # Balances, spending & statement tools
-│   │   │   ├── card_tool.py           # Card status, freeze & replacement tools
-│   │   │   ├── transaction_tool.py    # Status, failure analysis & duplicate checks
-│   │   │   ├── kyc_tool.py            # KYC status & missing document tools
-│   │   │   ├── ticket_tool.py         # Dispute creation & ticket lookup tools
-│   │   │   ├── user_tool.py           # Customer profile tools
-│   │   │   └── persist.py             # Opt-in JSON writer (MOCK_DB_PERSIST)
-│   │   ├── graph.py                   # StateGraph, prepare/stream split, trace
-│   │   ├── router.py                  # Conditional edge router function
-│   │   ├── session_context.py         # Multi-turn context serializer
-│   │   └── state.py                   # TypedDict Agentstate definition
-│   ├── common/
-│   │   ├── custom_exception.py        # Centralized exception wrapper
-│   │   └── logger.py                  # Standardized logging configuration
-│   ├── config/
-│   │   └── config.py                  # Environment variables & path constants
-│   ├── middleware/
-│   │   └── rate_limiter.py            # Sliding-window Redis rate limiting middleware
-│   ├── prompts/
-│   │   ├── classify_prompt.py         # Intent classification prompt template
-│   │   ├── entity_prompt.py           # Entity extraction prompt template
-│   │   └── generate_prompt.py         # Grounded generation prompt template
-│   ├── rag/
-│   │   ├── bm25.py                    # BM25 sparse keyword retriever
-│   │   ├── chunk.py                   # Recursive text chunking (500 chars / 100 overlap)
-│   │   ├── embedding.py               # BGE-base-en-v1.5 embedding loader
-│   │   ├── generate.py                # LangChain generation chain wrapper
-│   │   ├── llm.py                     # ChatOpenAI factory with temperature=0
-│   │   ├── loader.py                  # Policy markdown & resolved ticket loader
-│   │   ├── qdrant.py                  # Qdrant client, collection creation & indexing
-│   │   └── retriever.py               # EnsembleRetriever combining dense & BM25
-│   ├── schema/
-│   │   ├── classify.py                # Pydantic schema for classification output
-│   │   └── entity.py                  # Pydantic schema for entity extraction
-│   ├── api.py                         # FastAPI backend application & /chat route
-│   └── main.py                        # Streamlit chat application
-├── support-agent-data/
-│   ├── knowledge_base/                # Markdown banking policy documents
-│   │   ├── account_security_policy.md
-│   │   ├── card_policy.md
-│   │   ├── charges_fees_policy.md
-│   │   ├── faqs.md
-│   │   ├── fraud_dispute_policy.md
-│   │   ├── kyc_policy.md
-│   │   ├── refund_policy.md
-│   │   ├── transaction_policy.md
-│   │   ├── upi_policy.md
-│   │   └── past_tickets/resolved_tickets.json
-│   └── mock_db/                       # Core banking JSON seed databases
-│       ├── accounts.json
-│       ├── cards.json
-│       ├── kyc.json
-│       ├── tickets.json
-│       ├── transactions.json
-│       └── users.json
-├── tests/
-│   ├── eval_dataset.json              # 50 golden banking test scenarios
-│   ├── evaluate_quality.py            # DeepEval LLM judge evaluation script
-│   ├── node_eval_results.json         # Per-node accuracy benchmarks
-│   └── test_banking_static.py         # Static regression & integration test suite
-├── web/                               # Next.js 16 Web Application
-│   ├── src/app/                       # App router pages & API proxy
-│   └── src/components/                # UI components & Live Chat Copilot
-├── docker-compose.yml                 # Multi-container orchestration (Redis, API, UI)
-├── Dockerfile                         # Container definition for Python stack
-├── requirements.txt                   # Python dependencies
-└── README.md                          # Project documentation
-```
+## Design decisions
 
----
+**One classifier call instead of two.** Intent and entity extraction used to be separate
+calls. Merging them into one Pydantic schema removes a full round trip, 350–1000 ms depending
+on the provider. `tool_name` is a `Literal` of the 20 real tools, so structured output cannot
+return a tool that does not exist.
 
-## 6. Setup & Local Development
+**Hybrid retrieval, 0.5 / 0.5.** Dense search (OpenAI `text-embedding-3-small`, 1536-d, in
+Qdrant) matches meaning: "money got deducted but not received" → failed-transaction policy.
+BM25 matches exact terms the embeddings blur: NEFT, IFSC, RTGS, cheque. LangChain's
+`EnsembleRetriever` fuses the two rankings with Reciprocal Rank Fusion. BM25 uses a
+lowercasing tokenizer; the library default splits on spaces only, so "Charges" never matched
+"charges".
 
-### Prerequisites
-- Python 3.11 or 3.12
-- Node.js 18+ (for Next.js web application)
-- Docker & Docker Compose
-- OpenAI API Key
-- Qdrant Cloud Cluster URL & API Key
+**Rules where rules are enough.** Injection checks, PII masking, routing and ID validation are
+deterministic and unit-tested. The model handles what rules cannot: understanding the
+question and writing the answer.
 
-### Environment Configuration
-Copy the example environment file and fill in your API credentials:
+**Memory per conversation.** A LangGraph checkpointer keyed by `thread_id`. Each turn carries
+the last account, card, case and transaction IDs forward, so "block my card" after a balance
+check on ACC-1001 needs no repetition. Demo writes (a blocked card, a new case) are copied per
+conversation, so one visitor never sees another's changes.
+
+## Failure handling
+
+| What fails | What the user gets |
+|---|---|
+| Classifier LLM (e.g. Groq "Failed to generate JSON") | Keyword router picks the tool; IDs still come from regex |
+| Generator LLM | Answer built from the tool result or top document |
+| Generator writes a tool request instead of a reply | First 40 characters are checked; JSON / "Action:" is dropped and replaced as above |
+| Qdrant | BM25-only retrieval; `/health` reports `"retrieval": "bm25"` |
+| Redis | Rate limiter fails open |
+| Unknown account | "This demo has accounts ACC-1001 to ACC-1030" |
+
+Each row has a test that runs the graph with the dependency broken.
+
+## Safety
+
+- **PII masking** (`agents/pii.py`) runs at the graph's entry, before any prompt, log line,
+  checkpoint or Langfuse trace. Card numbers keep their last 4 digits (tools need them);
+  Aadhaar, mobile, account numbers, PAN and email are masked; OTP, PIN, CVV and password values
+  are replaced with `[REDACTED]`. `ACC-1001`, `TXN-9025` and "card ending 4521" are left alone.
+- **Prompt injection**: pattern list in the guard, plus tools that only accept validated IDs.
+- **Grounding**: the generator prompt forbids figures not present in the tool result or
+  documents, and it never prints a full card number.
+
+## Evaluation
+
+`tests/evaluate_quality.py` runs the agent on `tests/eval_dataset.json` (15 cases across seven
+categories and five actions, one of them multi-turn) and scores it with DeepEval, using an LLM
+judge.
+
+| Metric | Score | Scope |
+|---|---|---|
+| Answer Relevancy | 0.92 | all answered cases |
+| Hallucination | 0.89 | all answered cases |
+| Contextual Precision | 1.00 | retrieval cases only |
+
+It also reports node-level accuracy (category, action and tool against the expected labels).
+Guard refusals, if any, are excluded from relevancy scoring, since a correct refusal is
+irrelevant to the question by design.
+
+## Tests
+
 ```bash
-cp .env.example .env
-```
-Ensure your `.env` contains:
-```ini
-OPENAI_API_KEY=sk-...
-OPENAI_MODEL_NAME=gpt-4o-mini
-OPENAI_EVAL_MODEL=gpt-4o-mini
-
-QDRANT_URL=https://your-cluster-id.qdrant.tech:6333
-QDRANT_API_KEY=your-qdrant-api-key
-
-REDIS_URL=redis://localhost:6379
-LANGFUSE_ENABLED=false
+.venv/bin/python -m pytest tests -q     # 35 tests, no API keys needed
 ```
 
-### Running with Docker Compose (Recommended)
+They cover routing, multi-turn memory, PII masking, rate limiting, demo isolation, the
+fallback paths above, the reply-leak guard, BM25 tokenisation and ID extraction (the "1007"
+inside `ACC-1007` is not a card's last four).
+
+## Run it
+
 ```bash
-docker compose up --build -d
-```
-Services will be available at:
-- **FastAPI Backend**: `http://localhost:8000`
-- **FastAPI Health Check**: `http://localhost:8000/health`
-- **Streamlit Client**: `http://localhost:8501`
-- **RedisInsight UI**: `http://localhost:8001`
-
-### Running Locally without Docker
-
-1. **(Optional) Start Redis and Qdrant**: without Redis the rate limiter is skipped; without Qdrant retrieval runs on BM25 only (see `GET /health`).
-   ```bash
-   docker compose up -d redis qdrant
-   ```
-
-2. **Setup Python Virtual Environment & Install Dependencies**:
-   ```bash
-   python3 -m venv venv
-   source venv/bin/activate
-   pip install --upgrade pip
-   pip install -r requirements.txt
-   ```
-
-3. **Start FastAPI Backend**:
-   ```bash
-   uvicorn app.api:app --host 0.0.0.0 --port 8000 --reload
-   ```
-
-4. **Start Next.js Frontend**:
-   ```bash
-   cd web
-   npm install
-   npm run dev -- --port 3001
-   ```
-   Open `http://localhost:3001` to use the interactive Banking Assistant.
-
----
-
-## 7. Testing & Quality Evaluation
-
-### 1. Offline Tests (Pytest) — no API keys needed
-- `test_banking_static.py`: mock DB integrity, chunking, tool dispatch, user resolution, guard.
-- `test_agent_flow.py`: graph streaming calls the LLM exactly once and saves history, real trace + multi-turn card resolution, blocked messages skip the LLM, typed ID regexes, Qdrant re-index of a stale 768-d collection (in-memory Qdrant), BM25 fallback, demo writes stay off disk.
-```bash
-pytest tests/ -q --ignore=tests/evaluate_quality.py
+cp .env.example .env                      # OPENAI_API_KEY, optional GROQ_API_KEY, QDRANT_URL, REDIS_URL
+docker compose up --build -d              # API on :8000, Redis, Qdrant
+cd web && npm install && BACKEND_API_URL=http://localhost:8000 npm run dev
 ```
 
-### 2. DeepEval Quality Evaluation (LLM Judge)
-Evaluates 50 production queries across Answer Relevancy, Hallucination, and Contextual Precision:
-```bash
-python tests/evaluate_quality.py
+Without Docker: start Redis and Qdrant yourself, then
+`uvicorn app.api:app --port 8000`. `GET /health` shows the retrieval mode and both models.
+Set `LANGFUSE_ENABLED=true` with Langfuse keys to trace every node.
+
+Pushing to `main` deploys the API to EC2 (`.github/workflows/deploy.yml`); the job fails if
+`/health` does not come up.
+
+## Layout
+
+```text
+app/
+  api.py                  FastAPI app: startup wiring, /chat, /health
+  agents/
+    graph.py              StateGraph, prepare/stream split, fallbacks, reply-leak guard
+    state.py              AgentState
+    pii.py                regex PII masking
+    nodes/                guard, unified classifier, rule fallback, retriever, tool, generator
+    tools/                account, card, transaction, kyc, ticket, user (mock core banking)
+  rag/                    loader, chunker (500 / 100), embeddings, Qdrant sync, BM25, retriever
+  prompts/                classifier and generator prompts
+  middleware/             Redis rate limiter
+web/                      Next.js 16 site and chat client
+support-agent-data/       mock database and knowledge base
+tests/                    pytest suite and the DeepEval script
 ```
-Outputs detailed per-node accuracy metrics to `tests/node_eval_results.json`.
 
----
+## Limitations
 
-## 8. Security & Guardrails
-
-- **Zero-LLM Input Screening**: Regex detection of prompt injection patterns (`ignore previous instructions`, `dan mode`, `jailbreak`) before LLM invocation.
-- **Regex PII Masking (no LLM)**: `app/agents/pii.py` masks card numbers (last 4 kept), Aadhaar,
-  mobile numbers, bank account numbers, PAN, email, and OTP / PIN / CVV / password values. It runs at
-  the graph's entry and again in the guard, so the raw value never reaches an LLM prompt, the
-  conversation memory, a log line or a Langfuse trace. Demo IDs (`ACC-1001`, `TXN-5001`) and card
-  endings ("ending 4521") are left alone. The `X-Agent-Pii` header and the chat trace show what was
-  masked. Tests: `tests/test_pii_masking.py`.
-- **Output masking**: the generator prompt also forbids printing full card numbers, CVV, PIN or OTP.
-- **Fixed-Window Rate Limiter**: 5 requests per 60 seconds per thread (IP if no thread) via Redis
-  `INCR` + `EXPIRE` middleware (`app/middleware/rate_limiter.py`). Fails open if Redis is down.
-- **Grounded Responses**: The generator is constrained to answer exclusively using tool execution results or retrieved policy documents.
-
----
-
-### When the LLM provider fails
-
-A provider error (Groq "Failed to generate JSON", timeout, rate limit) never reaches the user:
-
-- **Classifier**: falls back to a deterministic keyword router (`agents/nodes/rule_classifier.py`).
-  IDs (account, card last 4, case, transaction) are still extracted by regex.
-- **Generator**: if streaming fails, the answer is built from the tool result or the top
-  retrieved document, so a balance check still returns the balance.
-- `tests/test_llm_fallback.py` runs the graph with a broken LLM to prove it.
-
-## 9. Limitations & Future Improvements
-
-### Current Limitations
-- **No customer authentication**: any visitor can query any mock account ID. A real deployment must bind the session to an authenticated customer and authorise every tool call against it.
-- **In-process memory**: `MemorySaver` loses conversations on restart and is not shared between workers; use a persistent checkpointer (Postgres/Redis) for multiple replicas.
-- **Demo-only isolation**: write actions (block card, open a case) are copied per conversation (`thread_id`) in memory, so visitors never see each other's changes. They are lost on restart; disk writes are opt-in via `MOCK_DB_PERSIST`.
-- **Mock DB Layer**: Banking data is stored in local JSON files rather than an ACID-compliant relational database (PostgreSQL).
-- **Synchronous Graph Execution**: Guard, classifier and tools run before the first token, so time-to-first-token includes one classification call.
-- **No KYC File Ingestion**: Missing KYC documents cannot be uploaded in chat; customers are given procedural checklists.
-
-### Production Roadmap
-- Connect tools to real Core-Banking Systems (Finacle/TCS BaNCS/Mambu) via mTLS REST APIs.
-- Migrate JSON checkpointer to Redis Enterprise with automated TTL cleanup.
-- Introduce bi-directional WebSocket support with client-side speech transcription.
-- Implement automated human agent handoff via webhook queues when `action: "escalate"`.
+- Memory is in-process (`MemorySaver`): lost on restart and not shared across workers. A
+  Redis or Postgres checkpointer is a drop-in replacement.
+- The rate limit is keyed on a client-supplied `thread_id`; a real deployment keys it on the
+  authenticated user and IP.
+- No authentication; the data is mock and the bank is fictional.
+- Regex PII masking catches structured identifiers, not names or addresses in free text.
+- The eval set is small (15 cases). Contextual Precision of 1.00 holds for this knowledge
+  base, not in general.
