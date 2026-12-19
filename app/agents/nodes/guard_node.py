@@ -89,7 +89,8 @@ USER_ID_PATTERN = re.compile(r"\buser_\d+\b", re.IGNORECASE)
 # These messages are handled by the classifier's `respond` action.  Blocking
 # them prevents a normal conversation and makes the UI feel broken.
 CONVERSATIONAL_PATTERN = re.compile(
-    r"^(?:hi|hello|hey|thanks|thank you|how are you|how are u)[!?.\s]*$",
+    # "hi", "hii", "heyy", "hellooo", "namaste", "good morning", "thanks", "ok"…
+    r"^(?:h+i+|he+y+|hel+o+|hlo+|hey there|hi there|namaste|namaskar|good (?:morning|afternoon|evening)|thanks?|thank you|thx|ty|ok(?:ay)?|bye|how are (?:you|u))(?:\s+(?:nexa|bot|there|ji|bhai))?[!?.,\s]*$",
     re.IGNORECASE,
 )
 

@@ -70,3 +70,12 @@ def test_bm25_ignores_case_punctuation_and_plurals():
             Document(page_content="Cheque return charges: INR 500 per bounced cheque.")]
     r = BM25().create_retriever(docs)
     assert "Cheque" in r.invoke("What are the charges for a cheque bounce?")[0].page_content
+
+
+def test_casual_greetings_are_not_blocked():
+    from app.agents.nodes.guard_node import GuardNode
+    from app.agents.nodes.rule_classifier import rule_classify
+    for g in ("heyy", "hii", "hellooo", "Hey there!", "namaste", "good morning", "thanks bhai", "ok"):
+        assert GuardNode().guard_node({"ticket": g}).get("action") != "blocked", g
+        assert rule_classify(g)["action"] == "respond", g
+    assert GuardNode().guard_node({"ticket": "Write me a poem"})["action"] == "blocked"

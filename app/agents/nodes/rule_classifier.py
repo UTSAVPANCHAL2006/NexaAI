@@ -35,7 +35,7 @@ TOOL_RULES: list[tuple[str, str, tuple[str, ...]]] = [
 ]
 
 ESCALATE = ("fraud", "scam", "hacked", "unauthori", "lawyer", "legal", "ombudsman", "police", "rbi complaint")
-GREETING = re.compile(r"^\s*(hi|hello|hey|namaste|good (morning|afternoon|evening)|thanks|thank you|ok|okay)\b[\s!.]*$", re.I)
+GREETING = re.compile(r"^\s*(?:h+i+|he+y+|hel+o+|hlo+|hey there|hi there|namaste|namaskar|good (?:morning|afternoon|evening)|thanks?|thank you|thx|ty|ok(?:ay)?|bye|how are (?:you|u))(?:\s+(?:nexa|bot|there|ji|bhai))?[!?.,\s]*$", re.I)
 NEGATIVE = ("angry", "worst", "frustrat", "useless", "pathetic", "not happy", "disappointed")
 URGENT = ("urgent", "immediately", "asap", "right now", "stolen", "fraud", "hacked")
 
