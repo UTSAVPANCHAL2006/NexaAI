@@ -85,7 +85,7 @@ const WELCOME: Message = {
 const newId = (p: string) => `${p}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 const clock = () => new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
-/* ─── Tiny, safe markdown (bold, code, lists, headings) ─────────────────── */
+/* ─── Tiny, safe markdown (bold, code, lists, headings, tables) ─────────── */
 function inline(text: string): ReactNode[] {
   return text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g).map((part, i) => {
     if (part.startsWith('**') && part.endsWith('**')) return <strong key={i}>{part.slice(2, -2)}</strong>;
@@ -98,6 +98,12 @@ function Markdown({ text }: { text: string }) {
   const blocks: ReactNode[] = [];
   let list: { ordered: boolean; items: string[] } | null = null;
   let para: string[] = [];
+  let table: string[][] = [];
+
+  // "| a | b |" -> ["a", "b"]
+  const cells = (line: string) => line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim());
+  // "|---|:---:|" is the header separator row
+  const isSeparator = (line: string) => /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(line);
 
   const flushPara = () => {
     if (para.length) {
@@ -122,8 +128,36 @@ function Markdown({ text }: { text: string }) {
     }
   };
 
+  const flushTable = () => {
+    if (table.length) {
+      const [head, ...rows] = table;
+      blocks.push(
+        <div key={blocks.length} className="md-table">
+          <table>
+            <thead>
+              <tr>{head.map((c, i) => <th key={i}>{inline(c)}</th>)}</tr>
+            </thead>
+            <tbody>
+              {rows.map((r, i) => (
+                <tr key={i}>{head.map((_, j) => <td key={j}>{inline(r[j] ?? '')}</td>)}</tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      );
+      table = [];
+    }
+  };
+
   for (const raw of text.split('\n')) {
     const line = raw.trimEnd();
+    if (line.trim().startsWith('|')) {
+      flushPara();
+      flushList();
+      if (!isSeparator(line)) table.push(cells(line));
+      continue;
+    }
+    flushTable();
     const bullet = line.match(/^\s*[-*•]\s+(.*)$/);
     const ordered = line.match(/^\s*\d+[.)]\s+(.*)$/);
     const heading = line.match(/^#{1,6}\s+(.*)$/);
@@ -149,6 +183,7 @@ function Markdown({ text }: { text: string }) {
   }
   flushPara();
   flushList();
+  flushTable();
   return <div className="md">{blocks}</div>;
 }
 

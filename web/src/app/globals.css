@@ -538,3 +538,11 @@ code, pre, .mono { font-family: var(--font-mono), ui-monospace, 'SF Mono', Menlo
   .fail-row { flex-direction: column; gap: 4px; }
   .fail-row > span:last-child { text-align: left; max-width: none; }
 }
+
+/* Markdown tables in chat replies (e.g. "NEFT vs RTGS") */
+.md-table { margin: 6px 0 10px; overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; }
+.md-table table { width: 100%; border-collapse: collapse; font-size: 13.5px; line-height: 1.5; }
+.md-table th, .md-table td { padding: 8px 10px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); }
+.md-table th { background: #f6f6f4; color: var(--ink); font-weight: 600; }
+.md-table tr:last-child td { border-bottom: 0; }
+.md-table td:first-child { color: var(--ink); font-weight: 500; white-space: nowrap; }
