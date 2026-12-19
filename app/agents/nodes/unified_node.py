@@ -88,7 +88,10 @@ class UnifiedClassifierNode:
         card_last4 = result.card_last4
         if not card_last4:
             stripped = ticket.strip()
-            if CARD_LAST4_PATTERN.fullmatch(stripped):
+            masked_card = re.search(r"XXXX-XXXX-XXXX-(\d{4})", ticket)
+            if masked_card:  # full card number masked by the guard: last 4 kept
+                card_last4 = masked_card.group(1)
+            elif CARD_LAST4_PATTERN.fullmatch(stripped):
                 card_last4 = stripped
             elif re.search(r"last\s*4|last\s*four|ending", ticket, re.I):
                 matches = list(CARD_LAST4_PATTERN.finditer(ticket))

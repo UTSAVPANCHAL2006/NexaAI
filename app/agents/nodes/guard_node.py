@@ -3,6 +3,7 @@ import re
 from app.agents.state import Agentstate
 from app.common.custom_exception import CustomException
 from app.common.logger import get_logger
+from app.agents.pii import mask_pii
 
 logger = get_logger(__name__)
 
@@ -109,13 +110,18 @@ class GuardNode:
 
     def guard_node(self, state: Agentstate):
         try:
-            message = state["ticket"].strip()
+            # Regex PII masking: no LLM call, microseconds. The graph already
+            # masks at entry; doing it here too keeps the guard safe on its own.
+            message, found = mask_pii(state["ticket"].strip())
+            found = list(dict.fromkeys([*(state.get("pii_masked") or []), *found]))
             normalized_message = message.lower()
-            logger.info(f"GuardNode processing message: {message[:50]}...")
+            logger.info(f"GuardNode processing message: {message[:50]}... pii={found}")
+            masked = {"ticket": message, "pii_masked": found} if found else {}
 
             if any(re.search(pattern, normalized_message) for pattern in INJECTION_PATTERNS):
                 logger.info("GuardNode classification: injection")
                 return {
+                    **masked,
                     "action": "blocked",
                     "response": "I'm unable to process that request.",
                 }
@@ -126,12 +132,14 @@ class GuardNode:
                 or CONVERSATIONAL_PATTERN.fullmatch(message)
                 or FOLLOWUP_PATTERN.search(message)
                 or SUPPORT_KEYWORD_PATTERN.search(normalized_message)
+                or found  # a customer sharing a card/account number is a banking message
             ):
                 logger.info("GuardNode classification: support")
-                return {}
+                return masked
 
             logger.info("GuardNode classification: blocked")
             return {
+                **masked,
                 "action": "blocked",
                 "response": (
                     "I'm a banking support assistant. I can only help with "

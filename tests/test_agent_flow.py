@@ -69,7 +69,7 @@ def test_tool_route_trace_and_session_memory(monkeypatch):
     config, partial = g.prepare("balance of ACC-1007", "t2")
     trace = g.trace(partial)
     assert trace == {"guard": "pass", "action": "call_tool", "category": "account",
-                     "tool": "get_balance", "tool_ok": "true", "sources": []}
+                     "tool": "get_balance", "tool_ok": "true", "sources": [], "pii": ""}
     list(g.stream_answer(config, partial))
 
     # follow-up with no ID: the account from the previous turn picks the right card

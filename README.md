@@ -265,8 +265,15 @@ Outputs detailed per-node accuracy metrics to `tests/node_eval_results.json`.
 ## 8. Security & Guardrails
 
 - **Zero-LLM Input Screening**: Regex detection of prompt injection patterns (`ignore previous instructions`, `dan mode`, `jailbreak`) before LLM invocation.
-- **PII & Data Masking**: Strict system prompt constraints preventing the generation of full PAN, CVV, PIN, or OTP in responses.
-- **Sliding-Window Rate Limiter**: 5 requests per 60 seconds per thread/IP via Redis middleware (`app/middleware/rate_limiter.py`).
+- **Regex PII Masking (no LLM)**: `app/agents/pii.py` masks card numbers (last 4 kept), Aadhaar,
+  mobile numbers, bank account numbers, PAN, email, and OTP / PIN / CVV / password values. It runs at
+  the graph's entry and again in the guard, so the raw value never reaches an LLM prompt, the
+  conversation memory, a log line or a Langfuse trace. Demo IDs (`ACC-1001`, `TXN-5001`) and card
+  endings ("ending 4521") are left alone. The `X-Agent-Pii` header and the chat trace show what was
+  masked. Tests: `tests/test_pii_masking.py`.
+- **Output masking**: the generator prompt also forbids printing full card numbers, CVV, PIN or OTP.
+- **Fixed-Window Rate Limiter**: 5 requests per 60 seconds per thread (IP if no thread) via Redis
+  `INCR` + `EXPIRE` middleware (`app/middleware/rate_limiter.py`). Fails open if Redis is down.
 - **Grounded Responses**: The generator is constrained to answer exclusively using tool execution results or retrieved policy documents.
 
 ---

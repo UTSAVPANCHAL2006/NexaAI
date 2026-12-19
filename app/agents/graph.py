@@ -5,6 +5,7 @@ from app.agents.nodes.generater_node import Generatenode
 from app.agents.nodes.unified_node import UnifiedClassifierNode
 from app.agents.nodes.tool_node import ToolNode
 from app.agents.nodes.guard_node import GuardNode
+from app.agents.pii import mask_pii
 
 
 from app.agents.router import router
@@ -72,8 +73,12 @@ class AgentGraph:
     def _build_initial_state(self, ticket: str, config: dict) -> dict:
         """Build initial state carrying forward entity IDs from Redis checkpoint."""
         current_state = self.graph.get_state(config).values
+        # Mask PII at the graph's entry, so the raw value never reaches the
+        # checkpoint (memory), an LLM prompt, a log line or a Langfuse trace.
+        ticket, pii_found = mask_pii(ticket)
         return {
             "ticket": ticket,
+            "pii_masked": pii_found,
             "messages": [HumanMessage(content=ticket)],
             "category": "",
             "urgency": "",
@@ -131,6 +136,7 @@ class AgentGraph:
             "category": partial.get("category", "") or "",
             "tool": (partial.get("tool_name") or "") if action in ("call_tool", "clarify") else "",
             "tool_ok": "" if not tool_result else str(bool(tool_result.get("success"))).lower(),
+            "pii": ",".join(partial.get("pii_masked") or []),
             "sources": sources,
         }
 

@@ -20,3 +20,4 @@ class Agentstate(TypedDict):
     user_id: str | None
     card_last4: str | None
     txn_id: str | None
+    pii_masked: list[str]

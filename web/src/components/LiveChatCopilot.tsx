@@ -23,6 +23,7 @@ type Trace = {
   tool: string;
   toolOk: string;
   sources: string[];
+  pii: string[];
 };
 
 const ACTION_LABEL: Record<string, string> = {
@@ -53,7 +54,8 @@ function describe(t: Trace): { states: StepState[]; details: string[] } {
     act = (t.tool ? act + ' + ' : '') + t.sources.slice(0, 3).join(', ');
     actState = 'done';
   }
-  return { states: ['done', 'done', actState, 'running'], details: ['Passed', classify, act, 'Streaming answer…'] };
+  const guard = t.pii?.length ? `Passed · masked ${t.pii.join(', ').replace(/_/g, ' ')}` : 'Passed';
+  return { states: ['done', 'done', actState, 'running'], details: [guard, classify, act, 'Streaming answer…'] };
 }
 
 /* ─── Static content ────────────────────────────────────────────────────── */
@@ -248,6 +250,7 @@ export default function LiveChatCopilot() {
             tool: h.get('x-agent-tool') ?? '',
             toolOk: h.get('x-agent-tool-ok') ?? '',
             sources: (h.get('x-agent-sources') ?? '').split(',').filter(Boolean),
+            pii: (h.get('x-agent-pii') ?? '').split(',').filter(Boolean),
           });
           setSteps(d.states);
           setDetails(d.details);

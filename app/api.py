@@ -196,6 +196,7 @@ def chat_endpoint(request: ChatRequest):
         "X-Agent-Tool": t["tool"],
         "X-Agent-Tool-Ok": t["tool_ok"],
         "X-Agent-Sources": ",".join(t["sources"]),
+        "X-Agent-Pii": t["pii"],
         "Cache-Control": "no-cache",
     }
 
