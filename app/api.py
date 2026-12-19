@@ -135,7 +135,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 TRACE_HEADERS = [
     "X-Agent-Guard", "X-Agent-Action", "X-Agent-Category",
-    "X-Agent-Tool", "X-Agent-Tool-Ok", "X-Agent-Sources",
+    "X-Agent-Tool", "X-Agent-Tool-Ok", "X-Agent-Sources", "X-Agent-Pii", "X-Agent-Plan-Ms",
 ]
 
 app = FastAPI(title="NexaBank AI", version="1.1.0")

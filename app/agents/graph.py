@@ -1,12 +1,13 @@
 import re
 from langgraph.graph import StateGraph, START, END
-from app.agents.state import AgentState
+from app.agents.state import Agentstate
 from app.agents.nodes.retriever_node import RetrieverNode
-from app.agents.nodes.generator_node import GeneratorNode
+from app.agents.nodes.generater_node import Generatenode
 from app.agents.nodes.unified_node import UnifiedClassifierNode
 from app.agents.nodes.tool_node import ToolNode
 from app.agents.nodes.guard_node import GuardNode
 from app.agents.pii import mask_pii
+from app.agents.fallback_answer import fallback_answer
 
 
 from app.agents.router import router
@@ -17,74 +18,11 @@ from app.common.logger import get_logger
 logger = get_logger(__name__)
 
 
-# A reply that starts like this is the model "calling a tool" in text, not an answer.
+# If a reply starts like this, the model is "calling a tool" in text
+# ("Action: call_tool", "Tool Request", ```json ...), not answering the customer.
 LEAK = re.compile(r"^\s*(```|\{|\[|\**\s*(action|tool[ _]?(request|name|call)|route)\b\s*\**\s*:)", re.IGNORECASE)
 LEAK_CHECK_CHARS = 40
 
-
-def _fmt(value) -> str:
-    if isinstance(value, bool):
-        return "yes" if value else "no"
-    if isinstance(value, float) and value.is_integer():
-        value = int(value)
-    if isinstance(value, (int, float)):
-        return f"{value:,}"
-    if isinstance(value, list):
-        if not value:
-            return "none"
-        if all(isinstance(v, dict) for v in value):
-            rows = []
-            for v in value[:5]:
-                rows.append("; ".join(f"{k.replace('_', ' ')} {_fmt(x)}" for k, x in v.items()
-                                      if k in ("txn_id", "card_id", "last4", "amount", "status", "merchant_name",
-                                               "channel", "type", "daily_atm_limit", "international_enabled")))
-            return " | ".join(r for r in rows if r)
-        return ", ".join(str(v).replace("_", " ") for v in value)
-    return str(value).replace("_", " ") if isinstance(value, str) and "_" in value and " " not in value else str(value)
-
-
-def _facts(result: dict) -> str:
-    parts = []
-    for k, v in result.items():
-        if k in ("success", "message", "mutation", "needs_clarification", "additional_result", "unknown_tool") or v is None:
-            continue
-        if isinstance(v, dict):
-            parts.append(_facts(v))
-        else:
-            parts.append(f"{k.replace('_', ' ')}: {_fmt(v)}")
-    return "; ".join(p for p in parts if p)
-
-
-def fallback_answer(partial: dict) -> str:
-    """Plain answer from the tool or retrieved documents, used when the
-    generator LLM is unavailable or produced a tool request instead of a
-    reply. Facts only, no model needed."""
-    action = partial.get("action")
-    if action == "respond":
-        return ("Hello! I'm Nexa, your banking assistant. I can check your balance, "
-                "card, KYC or a transaction, block a card, or open a dispute.")
-    if action == "escalate":
-        return ("I've flagged this as urgent for a banking specialist. If you suspect fraud, block your "
-                "card now (tell me the last 4 digits) and do not share any OTP or PIN with anyone.")
-    result = {k: v for k, v in (partial.get("tool_result") or {}).items() if k != "unknown_tool"}
-    if result:
-        lines = []
-        facts = _facts(result)
-        if result.get("message"):
-            lines.append(str(result["message"]))
-        if facts and not result.get("needs_clarification"):
-            lines.append(f"Here is what I found: {facts}.")
-        extra = result.get("additional_result")
-        if isinstance(extra, dict) and _facts(extra):
-            lines.append(f"Also: {_facts(extra)}.")
-        if lines:
-            return "\n\n".join(lines)
-    docs = partial.get("documents") or []
-    if docs:
-        text = " ".join(docs[0].page_content.split())
-        return f"From our banking policies: {text[:600]}"
-    return ("I'm having trouble reaching the assistant right now. "
-            "Please try again in a moment, or ask about your balance, card, KYC or a transaction.")
 
 
 class AgentGraph:
@@ -92,13 +30,13 @@ class AgentGraph:
     def __init__(self, retriever, generator, classify, llm, account_tool, card_tool, transaction_tool, kyc_tool, ticket_tool, user_tool):
 
         self.generator = generator  # keep reference for direct streaming
-        self.graph_builder = StateGraph(AgentState)
+        self.graph_builder = StateGraph(Agentstate)
 
         fast_llm = classify or llm
         self.graph_builder.add_node("guard", GuardNode().guard_node)
         self.graph_builder.add_node("unified_classifier", UnifiedClassifierNode(fast_llm).unified_node)
         self.graph_builder.add_node("retriever", RetrieverNode(retriever).retriever_node)
-        self.graph_builder.add_node("generator", GeneratorNode(generator).generate_node)
+        self.graph_builder.add_node("generator", Generatenode(generator).generate_node)
         self.graph_builder.add_node("tool", ToolNode(account_tool, card_tool, transaction_tool, kyc_tool, ticket_tool, user_tool, retriever=retriever).tool_node)
 
         self.graph_builder.add_edge(START, "guard")
@@ -117,11 +55,13 @@ class AgentGraph:
 
 
     def _build_initial_state(self, ticket: str, config: dict) -> dict:
-        """Build initial state carrying forward entity IDs from Redis checkpoint."""
+        """Build initial state carrying forward entity IDs from the checkpoint."""
         current_state = self.graph.get_state(config).values
-        # Mask PII at the graph's entry, so the raw value never reaches the
-        # checkpoint (memory), an LLM prompt, a log line or a Langfuse trace.
+
+        # Mask PII at the very start, so the real card number / OTP never reaches
+        # memory, an LLM prompt, a log line or a Langfuse trace.
         ticket, pii_found = mask_pii(ticket)
+
         return {
             "ticket": ticket,
             "pii_masked": pii_found,
@@ -152,30 +92,32 @@ class AgentGraph:
 
     def prepare(self, ticket: str, thread_id: str = "default", callbacks=None):
         """Run Guard → Classify → Tool/Retriever and stop right before the generator.
-
-        Returns (config, partial_state). Splitting this from streaming lets the API
-        send the agent's real routing decision as response headers before the
-        first token.
+        Returns (config, partial_state). The API sends the agent's decision as
+        X-Agent-* headers first, then streams the answer with stream_answer().
         """
         config = {"configurable": {"thread_id": thread_id}}
         if callbacks:
             config["callbacks"] = callbacks
+
         initial_state = self._build_initial_state(ticket, config)
-        # interrupt_before must be an invoke() argument; inside the config dict
-        # LangGraph ignores it (that used to cost a second, non-streamed LLM call).
+
+        # interrupt_before must be passed to invoke(). Inside the config dict
+        # LangGraph ignores it, and the generator ran twice (one extra LLM call).
         partial = self.graph.invoke(initial_state, config=config, interrupt_before=["generator"])
         return config, partial
 
     @staticmethod
     def trace(partial: dict) -> dict:
-        """Small, header-safe summary of what the agent decided."""
+        """Short summary of what the agent decided (sent as response headers)."""
         sources = []
         for doc in partial.get("documents") or []:
             src = (doc.metadata or {}).get("source")
             if src and src not in sources:
                 sources.append(src)
+
         tool_result = partial.get("tool_result") or {}
         action = partial.get("action", "") or ""
+
         return {
             "guard": "blocked" if action == "blocked" else "pass",
             "action": action,
@@ -190,6 +132,7 @@ class AgentGraph:
         """Stream the generator's tokens, then save the turn to memory."""
         action = partial.get("action", "")
 
+        # ── Step 1: Blocked by guard — no LLM needed ─────────────────────────
         if action == "blocked":
             blocked_msg = partial.get("response") or "I'm unable to process that request."
             self.graph.update_state(
@@ -200,11 +143,13 @@ class AgentGraph:
             yield blocked_msg
             return
 
+        # ── Step 2: Stream directly from Generator ───────────────────────────
+        # The first 40 characters are held back and checked. If the model
+        # starts writing a tool request / JSON, we drop it and answer from the
+        # tool result instead. After the check, tokens stream straight through.
         full_response = ""
-        # Hold back the first few characters: if the model starts writing a
-        # tool request / JSON instead of a reply, drop it and answer from the
-        # tool result. After that, tokens stream straight through.
-        held, checked = "", False
+        held = ""
+        checked = False
         try:
             for token in self.generator.stream_generate(
                 ticket=partial["ticket"],
@@ -219,6 +164,7 @@ class AgentGraph:
             ):
                 if not isinstance(token, str):
                     continue
+
                 if not checked:
                     held += token
                     if len(held.lstrip()) < LEAK_CHECK_CHARS:
@@ -227,19 +173,24 @@ class AgentGraph:
                     if LEAK.match(held):
                         logger.warning(f"Generator wrote a tool request instead of a reply: {held[:60]!r}")
                         break
-                    token, held = held, ""
+                    token = held
+                    held = ""
+
                 full_response += token
                 yield token
-            if held and not LEAK.match(held):  # short reply that ended before the check
+
+            if held and not LEAK.match(held):
+                # short reply, ended before 40 characters
                 full_response += held
                 yield held
             elif not full_response:
                 full_response = fallback_answer(partial)
                 yield full_response
+
+        # ── Step 3: Generator LLM failed — answer from tool / document ───────
         except Exception as e:
-            # The LLM provider failed (rate limit, timeout, bad output). The
-            # tool or retriever already ran, so answer from that result
-            # instead of showing the customer a stack trace.
+            # Rate limit, timeout or bad output. Tool or retriever already ran,
+            # so the customer gets that data instead of an error.
             logger.warning(f"Generator failed, answering from tool/doc result: {e}")
             fallback = fallback_answer(partial)
             if full_response:
@@ -247,6 +198,7 @@ class AgentGraph:
             full_response += fallback
             yield fallback
 
+        # ── Step 4: Save the reply to memory ─────────────────────────────────
         # as_node="generator" moves the thread past the interrupt to END
         self.graph.update_state(
             config,

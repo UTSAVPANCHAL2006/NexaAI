@@ -8,7 +8,7 @@ from langgraph.graph.message import add_messages
 from typing_extensions import TypedDict
 
 
-class AgentState(TypedDict):
+class Agentstate(TypedDict):
     # Conversation
     messages: Annotated[list[BaseMessage], add_messages]  # appended, never overwritten
     ticket: str            # the current message, PII already masked

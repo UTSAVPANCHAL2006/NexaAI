@@ -57,6 +57,16 @@ class CardTool:
                         "(e.g. ACC-1007) or the card ID (e.g. CRD-7007) so the right card is used."
                     ),
                 }
+            # Customer gave last 4 digits but no card ends with them:
+            # say that, instead of asking for the last 4 digits again.
+            return None, None, {
+                "success": False,
+                "needs_clarification": True,
+                "message": (
+                    f"I couldn't find a card ending in {card_last4}. Please check the last 4 digits, "
+                    "or share the account ID (e.g. ACC-1007). Demo cards include 4521 on ACC-1007."
+                ),
+            }
         return None, None, None
 
     def card_status(self, card_id: str = None, card_last4: str = None, account_id: str = None):

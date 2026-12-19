@@ -1,20 +1,17 @@
-"""Deterministic intent classifier used when the LLM classifier fails.
-
-The LLM call can fail for reasons outside our control: the provider cannot
-produce valid JSON ("Failed to generate JSON"), a timeout, or a rate limit.
-A banking chat must still answer, so this keyword router returns the same
-fields as UnifiedClassificationSchema. It is less flexible than the LLM but
-never fails, and it costs no network call.
-"""
-
-from __future__ import annotations
-
 import re
-from typing import Any
 
-# (tool_name, category, keywords) — first match wins, so specific intents
-# (block, lost, failed) come before broad ones (card, transaction).
-TOOL_RULES: list[tuple[str, str, tuple[str, ...]]] = [
+from app.common.logger import get_logger
+
+logger = get_logger(__name__)
+
+# Backup classifier: used only when the LLM classifier fails
+# (Groq "Failed to generate JSON", timeout, rate limit).
+# It returns the same fields as UnifiedClassificationSchema, using keywords.
+# No network call, so it never fails.
+
+# (tool_name, category, keywords) -> first match wins.
+# Specific intents (lost, block, failed) come before broad ones (card, transaction).
+TOOL_RULES = [
     ("report_lost_stolen", "card", ("lost", "stolen", "chori", "kho gaya", "missing card")),
     ("block_card", "card", ("block", "freeze my card", "band karo", "band kar")),
     ("card_replacement", "card", ("replace", "replacement", "new card", "naya card")),
@@ -34,40 +31,83 @@ TOOL_RULES: list[tuple[str, str, tuple[str, ...]]] = [
     ("check_case_status", "dispute", ("case-", "case status", "my case", "ticket status")),
 ]
 
-ESCALATE = ("fraud", "scam", "hacked", "unauthori", "lawyer", "legal", "ombudsman", "police", "rbi complaint")
-GREETING = re.compile(r"^\s*(?:h+i+|he+y+|hel+o+|hlo+|hey there|hi there|namaste|namaskar|good (?:morning|afternoon|evening)|thanks?|thank you|thx|ty|ok(?:ay)?|bye|how are (?:you|u))(?:\s+(?:nexa|bot|there|ji|bhai))?[!?.,\s]*$", re.I)
-NEGATIVE = ("angry", "worst", "frustrat", "useless", "pathetic", "not happy", "disappointed")
-URGENT = ("urgent", "immediately", "asap", "right now", "stolen", "fraud", "hacked")
+ESCALATE_KEYWORDS = ("fraud", "scam", "hacked", "unauthori", "lawyer", "legal", "ombudsman", "police", "rbi complaint")
+NEGATIVE_KEYWORDS = ("angry", "worst", "frustrat", "useless", "pathetic", "not happy", "disappointed")
+URGENT_KEYWORDS = ("urgent", "immediately", "asap", "right now", "stolen", "fraud", "hacked")
+
+GREETING_PATTERN = re.compile(
+    r"^\s*(?:h+i+|he+y+|hel+o+|hlo+|hey there|hi there|namaste|namaskar|good (?:morning|afternoon|evening)"
+    r"|thanks?|thank you|thx|ty|ok(?:ay)?|bye|how are (?:you|u))(?:\s+(?:nexa|bot|there|ji|bhai))?[!?.,\s]*$",
+    re.IGNORECASE,
+)
+# "my ..." or an ID in the message -> customer is asking about their own data
+PERSONAL_PATTERN = re.compile(r"\b(my|mera|meri|mere)\b|acc-|crd-|txn-|case-|\d{4}")
+# "what is the charge for ...", "how does ... work" -> policy question, use knowledge base
+POLICY_QUESTION_PATTERN = re.compile(r"\b(what is|what are|how (do|does|long|much does)|policy|rules?|charges? for|fee for)\b")
 
 
-def rule_classify(ticket: str) -> dict[str, Any]:
-    t = (ticket or "").lower()
-    urgency = "high" if any(k in t for k in URGENT) else "medium"
-    sentiment = "negative" if any(k in t for k in NEGATIVE) else "neutral"
-    base = {"urgency": urgency, "sentiment": sentiment}
+class RuleClassifier:
 
-    if any(k in t for k in ESCALATE):
-        return {**base, "category": "fraud", "action": "escalate", "tool_name": "none", "urgency": "high"}
-    if GREETING.match(t):
-        return {**base, "category": "general", "action": "respond", "tool_name": "none", "sentiment": "positive"}
-    for tool, category, keywords in TOOL_RULES:
-        if any(k in t for k in keywords):
-            # Policy questions ("what is the charge for…", "how does … work")
-            # want the knowledge base, not live account data.
-            # "my …" / an ID in the message means the customer's own data.
-            personal = re.search(r"\b(my|mera|meri|mere)\b|acc-|crd-|txn-|case-|\d{4}", t)
-            if not personal and re.search(r"\b(what is|what are|how (do|does|long|much does)|policy|rules?|charges? for|fee for)\b", t) \
-                    and tool not in ("block_card", "report_lost_stolen", "create_dispute_case"):
-                return {**base, "category": category, "action": "retrieve", "tool_name": "none"}
-            # A second, different live-data ask in the same message → also_tool.
-            # Remove the first ask (its keyword and the word after it, so
-            # "kyc pending" does not also read as a pending transaction).
-            rest = t
-            for k in keywords:
-                rest = re.sub(re.escape(k) + r"\s*\w*", " ", rest)
-            # Only a different domain counts ("lost card" must not also run block_card).
-            also = next((t2 for t2, c2, kw in TOOL_RULES
-                         if c2 != category and any(k in rest for k in kw)), "none")
-            return {**base, "category": category, "action": "call_tool", "tool_name": tool, "also_tool": also}
-    category = "charges" if any(k in t for k in ("charge", "fee", "penalty")) else "general"
-    return {**base, "category": category, "action": "retrieve", "tool_name": "none"}
+    def find_second_tool(self, message, keywords, category):
+        """One message can ask two things: "KYC pending on ACC-1007, and card limit?"
+        Remove the first ask (keyword + next word, so "kyc pending" is not read as a
+        pending transaction) and look for a tool from a DIFFERENT category."""
+        rest = message
+        for keyword in keywords:
+            rest = re.sub(re.escape(keyword) + r"\s*\w*", " ", rest)
+
+        for tool_name, other_category, other_keywords in TOOL_RULES:
+            if other_category != category and any(k in rest for k in other_keywords):
+                return tool_name
+        return "none"
+
+    def classify(self, ticket: str):
+        message = (ticket or "").lower()
+
+        result = {
+            "urgency": "high" if any(k in message for k in URGENT_KEYWORDS) else "medium",
+            "sentiment": "negative" if any(k in message for k in NEGATIVE_KEYWORDS) else "neutral",
+        }
+
+        # Step 1: fraud / legal -> hand over to a human
+        if any(k in message for k in ESCALATE_KEYWORDS):
+            result.update({"category": "fraud", "action": "escalate", "tool_name": "none", "urgency": "high"})
+            logger.info("RuleClassifier: escalate")
+            return result
+
+        # Step 2: greeting -> normal reply
+        if GREETING_PATTERN.match(message):
+            result.update({"category": "general", "action": "respond", "tool_name": "none", "sentiment": "positive"})
+            logger.info("RuleClassifier: greeting")
+            return result
+
+        # Step 3: banking keyword -> tool (or knowledge base for policy questions)
+        for tool_name, category, keywords in TOOL_RULES:
+            if not any(k in message for k in keywords):
+                continue
+
+            is_personal = PERSONAL_PATTERN.search(message)
+            is_policy_question = POLICY_QUESTION_PATTERN.search(message)
+            is_action = tool_name in ("block_card", "report_lost_stolen", "create_dispute_case")
+
+            if is_policy_question and not is_personal and not is_action:
+                result.update({"category": category, "action": "retrieve", "tool_name": "none"})
+            else:
+                result.update({
+                    "category": category,
+                    "action": "call_tool",
+                    "tool_name": tool_name,
+                    "also_tool": self.find_second_tool(message, keywords, category),
+                })
+            logger.info(f"RuleClassifier: {result['action']} {result['tool_name']}")
+            return result
+
+        # Step 4: nothing matched -> search the knowledge base
+        category = "charges" if any(k in message for k in ("charge", "fee", "penalty")) else "general"
+        result.update({"category": category, "action": "retrieve", "tool_name": "none"})
+        logger.info("RuleClassifier: retrieve (no keyword matched)")
+        return result
+
+
+def rule_classify(ticket: str):
+    return RuleClassifier().classify(ticket)

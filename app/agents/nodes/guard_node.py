@@ -1,6 +1,6 @@
 import re
 
-from app.agents.state import AgentState
+from app.agents.state import Agentstate
 from app.common.custom_exception import CustomException
 from app.common.logger import get_logger
 from app.agents.pii import mask_pii
@@ -109,7 +109,7 @@ SUPPORT_KEYWORD_PATTERN = re.compile(
 
 class GuardNode:
 
-    def guard_node(self, state: AgentState):
+    def guard_node(self, state: Agentstate):
         try:
             # Regex PII masking: no LLM call, microseconds. The graph already
             # masks at entry; doing it here too keeps the guard safe on its own.

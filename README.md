@@ -144,8 +144,9 @@ Pushing to `main` deploys the API to EC2 (`.github/workflows/deploy.yml`); the j
 app/
   api.py                  FastAPI app: startup wiring, /chat, /health
   agents/
-    graph.py              StateGraph, prepare/stream split, fallbacks, reply-leak guard
-    state.py              AgentState
+    graph.py              StateGraph, prepare/stream split, reply-leak guard
+    fallback_answer.py    answer built from tool/doc data when the LLM is down
+    state.py              Agentstate
     pii.py                regex PII masking
     nodes/                guard, unified classifier, rule fallback, retriever, tool, generator
     tools/                account, card, transaction, kyc, ticket, user (mock core banking)

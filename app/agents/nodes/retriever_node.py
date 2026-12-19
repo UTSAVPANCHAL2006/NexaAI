@@ -1,4 +1,4 @@
-from app.agents.state import AgentState
+from app.agents.state import Agentstate
 from app.common.logger import get_logger
 from app.common.custom_exception import CustomException
 
@@ -9,7 +9,7 @@ class RetrieverNode:
     def __init__(self,retriever):
         self.retriever = retriever
 
-    def retriever_node(self, state: AgentState):
+    def retriever_node(self, state: Agentstate):
         try:
             ticket = state["ticket"]
             logger.info(f"RetrieverNode started with query: {ticket[:50]}...")

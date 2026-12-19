@@ -1,6 +1,6 @@
-from app.agents.state import AgentState
+from app.agents.state import Agentstate
 
-def router(state:AgentState):
+def router(state:Agentstate):
 
     action = state["action"]
 
