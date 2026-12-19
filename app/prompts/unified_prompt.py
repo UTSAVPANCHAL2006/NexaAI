@@ -36,6 +36,7 @@ Do not invent IDs. If not found, return null for that field.
 Rules:
 - Read Conversation History & Session context. If the user already gave an account_id and now asks about "my card", "block it", or "my branch", preserve that context.
 - Balance check, txn status, KYC read, block card -> call_tool
+- Two live-data asks in one message (e.g. "is KYC pending on ACC-1007 and what is my card limit") -> tool_name for the first, also_tool for the second (card limits come from get_account_details / card_status).
 - Policy / FAQ without live data -> retrieve, tool_name=none.
 - Missing required ID and no session context -> clarify.
 - Fraud / lawyer / ombudsman -> escalate.

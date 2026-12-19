@@ -1,13 +1,25 @@
 from typing import Literal, Optional
 from pydantic import BaseModel, Field
 
+# Every tool the ToolNode can run. A Literal makes the LLM pick one of these
+# (structured output enforces it), so it can never invent "get_card_limits".
+ToolName = Literal[
+    "get_balance", "get_account_details", "recent_transactions", "spending_summary",
+    "card_status", "block_card", "report_lost_stolen", "card_replacement",
+    "transaction_lookup", "transaction_status", "failed_transaction", "pending_transaction", "duplicate_transaction",
+    "kyc_status", "missing_kyc_documents", "kyc_verification_status",
+    "check_case_status", "get_case", "create_dispute_case",
+    "get_user", "none",
+]
+
 
 class UnifiedClassificationSchema(BaseModel):
     category: str = Field(description="Support category: account, card, transaction, kyc, dispute, charges, fraud, general")
     urgency: str = Field(description="Priority: low, medium, high")
     sentiment: str = Field(description="Customer sentiment: positive, neutral, negative")
     action: Literal["retrieve", "call_tool", "clarify", "escalate", "respond"] = Field(description="One of: retrieve, call_tool, clarify, escalate, respond")
-    tool_name: str = Field(description="Tool name: get_balance, card_status, block_card, transaction_status, failed_transaction, kyc_status, check_case_status, create_dispute_case, get_user, none")
+    tool_name: ToolName = Field(description="The tool to run for call_tool; none otherwise")
+    also_tool: ToolName = Field(default="none", description="A second tool when ONE message asks for two kinds of live data (e.g. KYC status AND card limits); none otherwise")
     
     # Entity extraction
     case_id: Optional[str] = Field(default=None, description="Case ID (CASE-XXXX) if present, otherwise null")

@@ -45,7 +45,7 @@ def test_fallback_routes_common_intents():
 
 def test_answer_fallback_uses_tool_result_or_docs():
     assert fallback_answer({"tool_result": {"success": False, "message": "Account not found."}}) == "Account not found."
-    assert "balance: 52000" in fallback_answer({"tool_result": {"success": True, "balance": 52000}})
+    assert "balance: 52,000" in fallback_answer({"tool_result": {"success": True, "balance": 52000}})
     doc = SimpleNamespace(page_content="NEFT transfers settle in half-hourly batches.")
     assert "NEFT" in fallback_answer({"documents": [doc]})
 

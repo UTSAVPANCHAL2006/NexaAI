@@ -13,7 +13,8 @@ USER_ID_PATTERN = re.compile(r"\b(user_\d+)\b", re.IGNORECASE)
 ACCOUNT_ID_PATTERN = re.compile(r"\b((?:ACC|CRD)-\d+)\b", re.IGNORECASE)
 CASE_ID_PATTERN = re.compile(r"\b(CASE-[A-Z0-9-]*\d)\b", re.IGNORECASE)
 TXN_ID_PATTERN = re.compile(r"\b(TXN-\d+|UTR[-\w]*\d)\b", re.IGNORECASE)
-CARD_LAST4_PATTERN = re.compile(r"\b(\d{4})\b")
+# 4 digits standing alone: not the "1007" inside ACC-1007 or TXN-9025.
+CARD_LAST4_PATTERN = re.compile(r"(?<![\w-])(\d{4})(?![\w-])")
 
 
 class UnifiedClassifierNode:
@@ -58,7 +59,11 @@ class UnifiedClassifierNode:
             "sentiment": result.sentiment,
             "action": result.action,
             "tool_name": result.tool_name,
+            "also_tool": getattr(result, "also_tool", "none") or "none",
         }
+        # "call_tool" without a tool is not runnable: answer from the knowledge base.
+        if updates["action"] == "call_tool" and updates["tool_name"] == "none":
+            updates["action"] = "retrieve"
 
         # Entity normalization & regex fallbacks
         account_id = result.account_id

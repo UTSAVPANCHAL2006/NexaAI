@@ -19,16 +19,17 @@ TOOL_RULES: list[tuple[str, str, tuple[str, ...]]] = [
     ("block_card", "card", ("block", "freeze my card", "band karo", "band kar")),
     ("card_replacement", "card", ("replace", "replacement", "new card", "naya card")),
     ("card_status", "card", ("card status", "is my card", "card active", "card blocked")),
+    ("missing_kyc_documents", "kyc", ("kyc document", "documents needed", "which documents", "missing document")),
+    ("kyc_status", "kyc", ("kyc",)),
     ("failed_transaction", "transaction", ("failed", "debited but", "money deducted", "paisa kat", "not received")),
     ("pending_transaction", "transaction", ("pending",)),
     ("duplicate_transaction", "transaction", ("duplicate", "charged twice", "double", "twice")),
+    ("create_dispute_case", "dispute", ("raise a dispute", "file a dispute", "open a dispute", "raise dispute")),
     ("transaction_status", "transaction", ("txn-", "utr", "transaction status", "status of transaction")),
     ("recent_transactions", "account", ("recent transaction", "last transaction", "mini statement", "statement")),
     ("spending_summary", "account", ("spending", "spent", "expense")),
     ("get_balance", "account", ("balance", "how much money", "kitna paisa", "kitne paise")),
-    ("get_account_details", "account", ("account details", "my account", "branch", "ifsc")),
-    ("missing_kyc_documents", "kyc", ("kyc document", "documents needed", "which documents", "missing document")),
-    ("kyc_status", "kyc", ("kyc",)),
+    ("get_account_details", "account", ("account details", "my account", "branch", "ifsc", "card limit", "limit")),
     ("create_dispute_case", "dispute", ("raise a dispute", "file a dispute", "open a dispute", "complaint", "dispute")),
     ("check_case_status", "dispute", ("case-", "case status", "my case", "ticket status")),
 ]
@@ -58,6 +59,15 @@ def rule_classify(ticket: str) -> dict[str, Any]:
             if not personal and re.search(r"\b(what is|what are|how (do|does|long|much does)|policy|rules?|charges? for|fee for)\b", t) \
                     and tool not in ("block_card", "report_lost_stolen", "create_dispute_case"):
                 return {**base, "category": category, "action": "retrieve", "tool_name": "none"}
-            return {**base, "category": category, "action": "call_tool", "tool_name": tool}
+            # A second, different live-data ask in the same message → also_tool.
+            # Remove the first ask (its keyword and the word after it, so
+            # "kyc pending" does not also read as a pending transaction).
+            rest = t
+            for k in keywords:
+                rest = re.sub(re.escape(k) + r"\s*\w*", " ", rest)
+            # Only a different domain counts ("lost card" must not also run block_card).
+            also = next((t2 for t2, c2, kw in TOOL_RULES
+                         if c2 != category and any(k in rest for k in kw)), "none")
+            return {**base, "category": category, "action": "call_tool", "tool_name": tool, "also_tool": also}
     category = "charges" if any(k in t for k in ("charge", "fee", "penalty")) else "general"
     return {**base, "category": category, "action": "retrieve", "tool_name": "none"}

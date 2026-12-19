@@ -108,6 +108,16 @@ class ToolNode:
         uid = normalize_id(state.get("user_id"))
         if uid:
             return uid.lower()
+        # A transaction belongs to one customer: "dispute TXN-9025" needs no extra question.
+        txn = normalize_id(state.get("txn_id"))
+        if txn and getattr(self, "transaction_tool", None) is not None:
+            try:
+                found = self.transaction_tool.transaction_lookup(txn) or {}
+            except Exception:
+                found = {}
+            t = found.get("transaction") or {}
+            if t.get("customer_id"):
+                return str(t["customer_id"]).strip().lower()
         acc = normalize_id(state.get("account_id"))
         if acc and acc.upper().startswith("ACC-"):
             details = self.account_tool.get_account_details(acc)
@@ -159,6 +169,19 @@ class ToolNode:
         
         
     def tool_node(self, state: Agentstate):
+        """Runs the classifier's tool, plus also_tool when one message asked
+        for two kinds of live data ("KYC pending on ACC-1007, and card limit?")."""
+        out = self._run_tool(state)
+        also = (state.get("also_tool") or "none").strip()
+        if also not in ("", "none", state.get("tool_name")) and out.get("action") != "clarify":
+            extra = self._run_tool({**state, "tool_name": also})
+            extra_result = extra.get("tool_result") or {}
+            if extra_result and not extra_result.get("unknown_tool"):
+                out["tool_result"] = {**(out.get("tool_result") or {}),
+                                      "additional_result": {"tool": also, **extra_result}}
+        return out
+
+    def _run_tool(self, state: Agentstate):
         try:
             tool_name = state["tool_name"]
             if tool_name == "check_ticket_status":
@@ -332,11 +355,16 @@ class ToolNode:
                 result = self.user_tool.get_user(self.resolve_user_id(state))
 
             else:
-                result = {
-                    "success": False,
-                    "message": f"Unknown tool: {tool_name}"
-                }
+                # Not a tool we have (or "none"): answer from the knowledge base
+                # instead of handing the generator a failed tool call to explain.
                 logger.warning(f"ToolNode encountered unknown tool: {tool_name}")
+                docs = []
+                if self.retriever and state.get("ticket"):
+                    try:
+                        docs = self.retriever.similarity_search(state["ticket"])
+                    except Exception as ex:
+                        logger.warning(f"ToolNode retriever fallback failed: {ex}")
+                return {"tool_result": {"unknown_tool": True}, "action": "retrieve", "documents": docs}
 
             logger.info(f"ToolNode result success: {result.get('success', False)}")
             if result.get("needs_clarification"):

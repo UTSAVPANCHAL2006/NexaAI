@@ -14,7 +14,7 @@ interface Message {
   streaming?: boolean;
   error?: boolean;
 }
-type Health = { status: string; retrieval?: string; qdrant?: string; llm?: string } | null;
+type Health = { status: string; retrieval?: string; qdrant?: string; llm?: string; generator?: string } | null;
 type StepState = 'idle' | 'running' | 'done' | 'skipped';
 type Trace = {
   guard: string;
@@ -162,7 +162,7 @@ export default function LiveChatCopilot() {
   const [health, setHealth] = useState<Health>(null);
   const [steps, setSteps] = useState<StepState[]>(['idle', 'idle', 'idle', 'idle']);
   const [details, setDetails] = useState<string[] | null>(null);
-  const [timing, setTiming] = useState<{ first?: number; total?: number }>({});
+  const [timing, setTiming] = useState<{ first?: number; total?: number; plan?: number }>({});
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -269,7 +269,8 @@ export default function LiveChatCopilot() {
           if (!chunk) continue;
           if (first) {
             first = false;
-            setTiming({ first: Math.round(performance.now() - started) });
+            const plan = Number(res.headers.get('x-agent-plan-ms'));
+            setTiming({ first: Math.round(performance.now() - started), plan: Number.isFinite(plan) && plan > 0 ? plan : undefined });
           }
           full += chunk;
           const snapshot = full;
@@ -487,7 +488,10 @@ export default function LiveChatCopilot() {
         <div className="pipe-foot">
           <div>
             <div className="stat-k">First token</div>
-            <div className="stat-v mono">{timing.first != null ? `${timing.first} ms` : '—'}</div>
+            <div className="stat-v mono" title="Browser: send → first answer token. Includes network, guard, classifier, tool/retrieval and the answer model's first token.">
+              {timing.first != null ? `${timing.first} ms` : '—'}
+            </div>
+            {timing.plan != null && <div className="stat-k" style={{ marginTop: 2 }}>agent plan {timing.plan} ms</div>}
           </div>
           <div>
             <div className="stat-k">Total</div>
@@ -498,9 +502,10 @@ export default function LiveChatCopilot() {
             <div className="stat-v">{health?.retrieval === 'hybrid' ? 'Qdrant + BM25' : health?.retrieval === 'bm25' ? 'BM25 only' : '—'}</div>
           </div>
           <div>
-            <div className="stat-k">Model</div>
-            <div className="stat-v mono" style={{ fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis' }}>
-              {health?.llm ?? '—'}
+            <div className="stat-k">Models</div>
+            <div className="stat-v mono" style={{ fontSize: 11, lineHeight: 1.35, overflow: 'hidden', textOverflow: 'ellipsis' }}
+                 title="Router: intent + entities. Answer: writes the reply.">
+              {health?.llm ? <>router {health.llm.split('/').pop()}<br />answer {(health.generator ?? health.llm).split('/').pop()}</> : '—'}
             </div>
           </div>
         </div>

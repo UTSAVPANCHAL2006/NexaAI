@@ -20,6 +20,7 @@
 ## Cheque and demand draft
 - Cheque book: first 25 leaves free per year; additional leaves charged.
 - Stop payment: INR 100-200 per cheque plus GST.
+- Cheque return (bounce) for insufficient funds: INR 500 per returned cheque plus GST, charged to the issuer; INR 150 to the depositor of a returned cheque.
 - DD issuance: INR 50-500 based on amount and channel.
 
 ## SMS and alerts

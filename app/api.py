@@ -1,3 +1,4 @@
+import time
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import PlainTextResponse, StreamingResponse
@@ -164,7 +165,8 @@ async def health():
         "service": "banking-assistant-api",
         "retrieval": retriever.mode,
         "qdrant": qdrant_status,
-        "llm": GROQ_MODEL_NAME if GROQ_API_KEY else OPENAI_MODEL_NAME,
+        "llm": GROQ_MODEL_NAME if GROQ_API_KEY else OPENAI_MODEL_NAME,          # router (classifier)
+        "generator": GROQ_GEN_MODEL if GROQ_API_KEY else OPENAI_MODEL_NAME,     # writes the answer
     }
 
 
@@ -179,6 +181,7 @@ def chat_endpoint(request: ChatRequest):
     # so their real decision can go out as headers before the first token.
     try:
         # Tool writes (block card, open a case) stay inside this conversation.
+        plan_started = time.perf_counter()
         with demo_session(request.thread_id):
             config, partial = graph.prepare(
                 ticket=request.ticket, thread_id=request.thread_id, callbacks=callbacks
@@ -188,6 +191,7 @@ def chat_endpoint(request: ChatRequest):
         print(f"Agent error: {e}\n{traceback.format_exc()}")
         return PlainTextResponse(f"Agent error: {e}", status_code=500)
 
+    plan_ms = round((time.perf_counter() - plan_started) * 1000)
     t = graph.trace(partial)
     headers = {
         "X-Agent-Guard": t["guard"],
@@ -197,6 +201,8 @@ def chat_endpoint(request: ChatRequest):
         "X-Agent-Tool-Ok": t["tool_ok"],
         "X-Agent-Sources": ",".join(t["sources"]),
         "X-Agent-Pii": t["pii"],
+        # Guard + classifier + tool/retrieval time on the server, before the answer streams.
+        "X-Agent-Plan-Ms": str(plan_ms),
         "Cache-Control": "no-cache",
     }
 

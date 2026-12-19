@@ -22,7 +22,7 @@ class AccountTool:
         if account is None:
             return {
                 "success": False,
-                "message": "Account not found.",
+                "message": f"I couldn't find account {account_id}. This demo has accounts ACC-1001 to ACC-1030, for example ACC-1007.",
             }
         return {
             "success": True,
@@ -44,7 +44,7 @@ class AccountTool:
         if account is None:
             return {
                 "success": False,
-                "message": "Account not found.",
+                "message": f"I couldn't find account {account_id}. This demo has accounts ACC-1001 to ACC-1030, for example ACC-1007.",
             }
         account_copy = account.copy()
         account_copy["account_id"] = account_id
@@ -64,7 +64,7 @@ class AccountTool:
         if account_id not in self.accounts:
             return {
                 "success": False,
-                "message": "Account not found.",
+                "message": f"I couldn't find account {account_id}. This demo has accounts ACC-1001 to ACC-1030, for example ACC-1007.",
             }
         txns = []
         for txn_id, txn in self.transactions.items():
@@ -90,7 +90,7 @@ class AccountTool:
         if account_id not in self.accounts:
             return {
                 "success": False,
-                "message": "Account not found.",
+                "message": f"I couldn't find account {account_id}. This demo has accounts ACC-1001 to ACC-1030, for example ACC-1007.",
             }
         total_success = 0.0
         count_success = 0
