@@ -1,7 +1,7 @@
 import uuid
 
 from qdrant_client import QdrantClient
-from qdrant_client.models import Distance, VectorParams
+from qdrant_client.models import Distance, PointIdsList, VectorParams
 from langchain_qdrant import QdrantVectorStore
 
 from app.common.logger import get_logger
@@ -52,6 +52,17 @@ class QdrantDB:
             return first.size if first else None
         return vectors.size
 
+    def existing_ids(self) -> set[str]:
+        ids, offset = set(), None
+        while True:
+            points, offset = self.client.scroll(
+                collection_name=self.collection_name, limit=256, offset=offset,
+                with_payload=False, with_vectors=False,
+            )
+            ids.update(str(p.id) for p in points)
+            if offset is None:
+                return ids
+
     def count(self) -> int:
         return self.client.count(collection_name=self.collection_name, exact=True).count
 
@@ -97,7 +108,7 @@ class QdrantDB:
           * collection created by an older embedding model (e.g. 768-d bge) while the
             app now embeds with text-embedding-3-small (1536-d) → recreate it;
           * collection missing or empty → create and upload;
-          * chunk count changed (KB edited) → re-upload (ids are stable, so no dupes).
+          * KB edited → upload new/edited chunks, delete outdated ones.
         """
         existing_size = self._existing_vector_size()
         if existing_size is not None and existing_size != self.vector_size:
@@ -113,13 +124,21 @@ class QdrantDB:
         else:
             self.create_collection()
 
-        current = self.count()
-        if current != len(documents):
-            print(f"[qdrant] indexing {len(documents)} chunks (collection had {current})...")
-            if current > len(documents):
-                # stale points from an older KB version: start clean
-                self.create_collection(recreate=True)
-            return self.upload_document(documents, embedding_model)
+        # Point ids are a hash of the chunk text (_doc_id), so comparing ids
+        # tells us exactly which chunks were added, edited or removed.
+        # (Comparing only the count missed edits that kept the same count.)
+        wanted = {_doc_id(d): d for d in documents}
+        existing = self.existing_ids()
 
-        print(f"[qdrant] '{self.collection_name}' up to date ({current} chunks)")
+        stale = [pid for pid in existing if pid not in wanted]
+        missing = [d for pid, d in wanted.items() if pid not in existing]
+
+        if stale:
+            print(f"[qdrant] removing {len(stale)} outdated chunks")
+            self.client.delete(collection_name=self.collection_name, points_selector=PointIdsList(points=stale))
+        if missing:
+            print(f"[qdrant] indexing {len(missing)} new or edited chunks")
+            return self.upload_document(missing, embedding_model)
+
+        print(f"[qdrant] '{self.collection_name}' up to date ({len(existing)} chunks)")
         return self.vector_store(embedding_model)

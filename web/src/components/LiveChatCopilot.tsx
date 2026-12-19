@@ -99,6 +99,7 @@ function Markdown({ text }: { text: string }) {
   let list: { ordered: boolean; items: string[] } | null = null;
   let para: string[] = [];
   let table: string[][] = [];
+  let lastTableLineClosed = true;
 
   // "| a | b |" -> ["a", "b"]
   const cells = (line: string) => line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim());
@@ -151,10 +152,21 @@ function Markdown({ text }: { text: string }) {
 
   for (const raw of text.split('\n')) {
     const line = raw.trimEnd();
+    if (table.length && line.trim() === '|') continue; // row's closing "|" wrapped onto its own line
     if (line.trim().startsWith('|')) {
       flushPara();
       flushList();
       if (!isSeparator(line)) table.push(cells(line));
+      lastTableLineClosed = line.trim().endsWith('|');
+      continue;
+    }
+    if (table.length && line.trim() && !lastTableLineClosed) {
+      // a long cell wrapped onto the next line: join it to the last cell
+      const row = table[table.length - 1];
+      const extra = cells(line);
+      row[row.length - 1] = `${row[row.length - 1]} ${extra[0]}`.trim();
+      row.push(...extra.slice(1));
+      lastTableLineClosed = line.trim().endsWith('|');
       continue;
     }
     flushTable();

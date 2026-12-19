@@ -42,6 +42,9 @@ Limits depend on KYC tier and profile; request limit enhancement via app (subjec
 **NEFT is pending — how long?**  
 Usually up to 2 hours; beyond 48 hours contact support with reference number.
 
+**What is the difference between NEFT and RTGS?**  
+NEFT settles in half-hourly batches, has no minimum amount and usually credits within 30 minutes to 2 hours. RTGS settles each transfer individually in real time, needs at least INR 2 lakh and credits within 30 minutes. Both are available 24x7, 365 days a year, including holidays. Online NEFT and RTGS are free at NexaBank.
+
 ## KYC
 
 **What is KYC pending?**  
