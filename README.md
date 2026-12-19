@@ -35,9 +35,16 @@ flowchart LR
 
 1. **Rate limit.** Redis `INCR` + `EXPIRE`, fixed window, keyed by thread (IP if none). Returns
    429 with `Retry-After`. If Redis is down the limiter lets requests through.
-2. **Guard** (`agents/nodes/guard_node.py`). Masks PII, blocks prompt-injection patterns and
-   anything that is not a banking question. Regex only, so it costs no tokens and takes
-   microseconds.
+2. **Guard** (`agents/nodes/guard_node.py`). Masks PII and rewrites IDs to one format
+   ("acc- 1012", "account 1012" → `ACC-1012`). Then it blocks two things with regex: prompt
+   injection, and clearly off-topic requests (poems, jokes, weather, code) that carry no banking
+   signal. Everything else goes to the classifier, which sees the conversation history.
+   Regex only, so it costs no tokens and takes microseconds.
+
+   The guard used to be an allowlist of banking keywords, and that broke real conversations:
+   "what can you do" and a short reply like "water ?" to the bot's own question were blocked.
+   A denylist plus an `out_of_scope` action in the classifier handles both, and still declines
+   "how do I bake a cake".
 3. **Classifier** (`agents/nodes/unified_node.py`). One structured-output call returns
    category, action, tool, a second tool if the message asks two things, and every ID in the
    message. Regex fills any ID the model missed.
@@ -116,12 +123,17 @@ irrelevant to the question by design.
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest tests -q     # 35 tests, no API keys needed
+.venv/bin/python -m pytest tests -q     # 91 tests, no API keys needed
 ```
 
 They cover routing, multi-turn memory, PII masking, rate limiting, demo isolation, the
 fallback paths above, the reply-leak guard, BM25 tokenisation and ID extraction (the "1007"
 inside `ACC-1007` is not a card's last four).
+
+`tests/test_robustness.py` runs the full graph with both LLMs broken on purpose and asks the
+same things in 50+ ways: IDs written five different ways, Hinglish, short follow-ups, questions
+about the bot itself, off-topic requests, injection attempts, and real banking questions that
+contain trigger words ("I paid for a movie ticket and was charged twice").
 
 ## Run it
 

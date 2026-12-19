@@ -1,4 +1,5 @@
 from app.common.logger import get_logger
+from app.agents.nodes.guard_node import SCOPE_REPLY
 
 logger = get_logger(__name__)
 
@@ -8,8 +9,10 @@ logger = get_logger(__name__)
 # No LLM needed.
 
 GREETING_REPLY = (
-    "Hello! I'm Nexa, your banking assistant. I can check your balance, "
-    "card, KYC or a transaction, block a card, or open a dispute."
+    "Hello! I'm NexaBank's support assistant. I can check balances and recent transactions, "
+    "block or replace a card, explain failed, pending or duplicate payments, check KYC, "
+    "open or track a dispute, and answer policy questions like charges or NEFT vs RTGS. "
+    "Try: \"What's the balance on ACC-1007?\""
 )
 ESCALATE_REPLY = (
     "I've flagged this as urgent for a banking specialist. If you suspect fraud, block your "
@@ -78,6 +81,8 @@ class FallbackAnswer:
             return GREETING_REPLY
         if action == "escalate":
             return ESCALATE_REPLY
+        if action == "out_of_scope":
+            return SCOPE_REPLY
 
         # Step 1: answer from the tool result
         result = {k: v for k, v in (partial.get("tool_result") or {}).items() if k != "unknown_tool"}

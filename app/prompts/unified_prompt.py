@@ -14,7 +14,7 @@ Urgency: low | medium | high
 Sentiment: positive | neutral | negative
 
 Actions:
-retrieve | call_tool | clarify | escalate | respond
+retrieve | call_tool | clarify | escalate | respond | out_of_scope
 
 Tools (use exactly these names for call_tool):
 Account: get_balance | get_account_details | recent_transactions | spending_summary
@@ -40,7 +40,13 @@ Rules:
 - Policy / FAQ without live data -> retrieve, tool_name=none.
 - Missing required ID and no session context -> clarify.
 - Fraud / lawyer / ombudsman -> escalate.
-- Greetings -> respond.
+- Greetings, thanks, and questions about the assistant ("what can you do", "who are you") -> respond.
+- Not about banking at all (jokes, coding, sports, general knowledge) -> out_of_scope, tool_name=none.
+- SHORT FOLLOW-UPS: if the message is a short reply ("water ?", "yes", "the second one", "last month")
+  to the assistant's previous question, it continues the previous request: keep the same action,
+  tool_name and IDs from the history/session context. Never treat it as out_of_scope.
+- Questions about the customer's own transactions of a kind (bill payments, salary credits, a merchant,
+  refunds) -> call_tool recent_transactions with the account_id; the tool returns the latest transactions.
 """),
     MessagesPlaceholder(variable_name="history"),
     ("human", "{ticket}")

@@ -7,6 +7,7 @@ from app.agents.nodes.unified_node import UnifiedClassifierNode
 from app.agents.nodes.tool_node import ToolNode
 from app.agents.nodes.guard_node import GuardNode
 from app.agents.pii import mask_pii, safety_notice
+from app.agents.id_normalizer import normalize_ids
 from app.agents.fallback_answer import fallback_answer
 
 
@@ -41,7 +42,7 @@ class AgentGraph:
 
         self.graph_builder.add_edge(START, "guard")
         self.graph_builder.add_conditional_edges("guard", lambda state: state["action"], {"blocked": "generator", "": "unified_classifier"})
-        self.graph_builder.add_conditional_edges("unified_classifier", router, {"retrieve": "retriever", "call_tool": "tool", "clarify": "generator", "escalate": "generator", "respond": "generator"})
+        self.graph_builder.add_conditional_edges("unified_classifier", router, {"retrieve": "retriever", "call_tool": "tool", "clarify": "generator", "escalate": "generator", "respond": "generator", "out_of_scope": "generator"})
         self.graph_builder.add_edge("retriever", "generator")
         self.graph_builder.add_edge("tool", "generator")
         self.graph_builder.add_edge("generator", END)
@@ -61,6 +62,8 @@ class AgentGraph:
         # Mask PII at the very start, so the real card number / OTP never reaches
         # memory, an LLM prompt, a log line or a Langfuse trace.
         ticket, pii_found = mask_pii(ticket)
+        # "acc- 1012" / "account 1012" -> "ACC-1012", so every node sees one format
+        ticket = normalize_ids(ticket)
 
         return {
             "ticket": ticket,

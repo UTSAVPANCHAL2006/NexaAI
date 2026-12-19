@@ -32,6 +32,7 @@ const ACTION_LABEL: Record<string, string> = {
   clarify: 'ask for a missing detail',
   escalate: 'escalate to a human',
   respond: 'reply directly',
+  out_of_scope: 'not banking, decline politely',
   blocked: 'blocked',
 };
 

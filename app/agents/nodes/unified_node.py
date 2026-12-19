@@ -26,6 +26,19 @@ class UnifiedClassifierNode:
     def __init__(self, llm):
         self.llm = llm
 
+    def with_previous_question(self, state: Agentstate):
+        """For the rule fallback only. A short reply like "water ?" answers our
+        last question, so classify it together with the customer's previous
+        message ("recent bill payment of ACC-1012 water ?")."""
+        ticket = state["ticket"]
+        if len(ticket.split()) > 4:
+            return ticket
+
+        earlier = [m.content for m in state.get("messages", [])[:-1] if getattr(m, "type", "") == "human"]
+        if earlier:
+            return f"{earlier[-1]} {ticket}"
+        return ticket
+
     def unified_node(self, state: Agentstate):
         try:
             logger.info("UnifiedClassifierNode started")
@@ -48,7 +61,7 @@ class UnifiedClassifierNode:
                 # Groq can fail with "Failed to generate JSON", a timeout or a
                 # rate limit. Don't crash the chat: use the keyword classifier.
                 logger.warning(f"LLM classifier failed, using rule fallback: {e}")
-                result = UnifiedClassificationSchema(**rule_classify(ticket))
+                result = UnifiedClassificationSchema(**rule_classify(self.with_previous_question(state)))
 
             logger.info(
                 f"UnifiedClassifierNode result: category={result.category}, "

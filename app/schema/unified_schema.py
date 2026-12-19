@@ -17,7 +17,7 @@ class UnifiedClassificationSchema(BaseModel):
     category: str = Field(description="Support category: account, card, transaction, kyc, dispute, charges, fraud, general")
     urgency: str = Field(description="Priority: low, medium, high")
     sentiment: str = Field(description="Customer sentiment: positive, neutral, negative")
-    action: Literal["retrieve", "call_tool", "clarify", "escalate", "respond"] = Field(description="One of: retrieve, call_tool, clarify, escalate, respond")
+    action: Literal["retrieve", "call_tool", "clarify", "escalate", "respond", "out_of_scope"] = Field(description="One of: retrieve, call_tool, clarify, escalate, respond, out_of_scope")
     tool_name: ToolName = Field(description="The tool to run for call_tool; none otherwise")
     also_tool: ToolName = Field(default="none", description="A second tool when ONE message asks for two kinds of live data (e.g. KYC status AND card limits); none otherwise")
 

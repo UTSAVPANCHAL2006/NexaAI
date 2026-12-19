@@ -81,7 +81,7 @@ def test_blocked_message_skips_llm(monkeypatch):
     g = _graph(monkeypatch, [], lambda s: {})
     config, partial = g.prepare("write me a poem about the sea", "t3")
     assert g.trace(partial)["guard"] == "blocked"
-    assert "banking support assistant" in "".join(g.stream_answer(config, partial))
+    assert "only help with banking" in "".join(g.stream_answer(config, partial))
 
 
 def test_guard_uses_whole_words():

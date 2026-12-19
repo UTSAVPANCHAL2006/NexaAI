@@ -1,5 +1,6 @@
 import re
 
+from app.agents.nodes.guard_node import CAPABILITY_PATTERN, SUPPORT_KEYWORD_PATTERN
 from app.common.logger import get_logger
 
 logger = get_logger(__name__)
@@ -18,12 +19,13 @@ TOOL_RULES = [
     ("card_status", "card", ("card status", "is my card", "card active", "card blocked")),
     ("missing_kyc_documents", "kyc", ("kyc document", "documents needed", "which documents", "missing document")),
     ("kyc_status", "kyc", ("kyc",)),
-    ("failed_transaction", "transaction", ("failed", "debited but", "money deducted", "paisa kat", "not received")),
+    ("failed_transaction", "transaction", ("fail", "declined", "debited but", "money deducted", "paisa kat", "not received")),
     ("pending_transaction", "transaction", ("pending",)),
     ("duplicate_transaction", "transaction", ("duplicate", "charged twice", "double", "twice")),
     ("create_dispute_case", "dispute", ("raise a dispute", "file a dispute", "open a dispute", "raise dispute")),
     ("transaction_status", "transaction", ("txn-", "utr", "transaction status", "status of transaction")),
-    ("recent_transactions", "account", ("recent transaction", "last transaction", "mini statement", "statement")),
+    ("recent_transactions", "account", ("recent transaction", "last transaction", "mini statement", "statement",
+                                        "bill payment", "bill paid", "bills", "salary", "transactions")),
     ("spending_summary", "account", ("spending", "spent", "expense")),
     ("get_balance", "account", ("balance", "how much money", "kitna paisa", "kitne paise")),
     ("get_account_details", "account", ("account details", "my account", "branch", "ifsc", "card limit", "limit")),
@@ -41,7 +43,7 @@ GREETING_PATTERN = re.compile(
     re.IGNORECASE,
 )
 # "my ..." or an ID in the message -> customer is asking about their own data
-PERSONAL_PATTERN = re.compile(r"\b(my|mera|meri|mere)\b|acc-|crd-|txn-|case-|\d{4}")
+PERSONAL_PATTERN = re.compile(r"\b(my|mera|meri|mere)\b|acc-|crd-|txn-|case-|user_|\d{4}")
 # "what is the charge for ...", "how does ... work" -> policy question, use knowledge base
 POLICY_QUESTION_PATTERN = re.compile(r"\b(what is|what are|how (do|does|long|much does)|policy|rules?|charges? for|fee for)\b")
 
@@ -75,8 +77,8 @@ class RuleClassifier:
             logger.info("RuleClassifier: escalate")
             return result
 
-        # Step 2: greeting -> normal reply
-        if GREETING_PATTERN.match(message):
+        # Step 2: greeting or "what can you do" -> normal reply
+        if GREETING_PATTERN.match(message) or CAPABILITY_PATTERN.search(message):
             result.update({"category": "general", "action": "respond", "tool_name": "none", "sentiment": "positive"})
             logger.info("RuleClassifier: greeting")
             return result
@@ -102,10 +104,16 @@ class RuleClassifier:
             logger.info(f"RuleClassifier: {result['action']} {result['tool_name']}")
             return result
 
-        # Step 4: nothing matched -> search the knowledge base
-        category = "charges" if any(k in message for k in ("charge", "fee", "penalty")) else "general"
-        result.update({"category": category, "action": "retrieve", "tool_name": "none"})
-        logger.info("RuleClassifier: retrieve (no keyword matched)")
+        # Step 4: banking words but no tool -> search the knowledge base
+        if SUPPORT_KEYWORD_PATTERN.search(message):
+            category = "charges" if any(k in message for k in ("charge", "fee", "penalty")) else "general"
+            result.update({"category": category, "action": "retrieve", "tool_name": "none"})
+            logger.info("RuleClassifier: retrieve (policy question)")
+            return result
+
+        # Step 5: nothing about banking -> politely decline
+        result.update({"category": "general", "action": "out_of_scope", "tool_name": "none"})
+        logger.info("RuleClassifier: out_of_scope")
         return result
 
 
