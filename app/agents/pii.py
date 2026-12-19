@@ -37,7 +37,39 @@ ACCOUNT_BEFORE_PATTERN = re.compile(r"(account|a/c|acct)\s*(no\.?|number|num)?\s
 REFERENCE_BEFORE_PATTERN = re.compile(r"(utr|ref(erence)?|txn)\s*(no\.?|number|id)?\s*[:#-]?\s*$", re.IGNORECASE)
 
 
+# Names used in the safety note shown to the customer
+PII_NAMES = {
+    "card": "card number",
+    "aadhaar": "Aadhaar number",
+    "pan": "PAN",
+    "phone": "mobile number",
+    "account_number": "account number",
+    "email": "email address",
+}
+SECRET_KINDS = ("otp", "onetimepassword", "pin", "mpin", "cvv", "cvc", "password", "passcode")
+
+
 class PIIMasker:
+
+    def safety_notice(self, found):
+        """Fixed warning shown above the reply when the customer typed PII.
+        Written in code, not by the LLM, so it is always there and always the same."""
+        if not found:
+            return ""
+
+        has_secret = any(kind in SECRET_KINDS for kind in found)
+        names = (["OTP / PIN"] if has_secret else []) + [PII_NAMES[k] for k in found if k in PII_NAMES]
+        what = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+
+        it_is = "it is" if len(names) == 1 else "they are"
+        note = f"I've hidden the {what} you typed, so {it_is} not stored or sent to our AI."
+        if has_secret:
+            note += (" NexaBank will never ask for your OTP, PIN or CVV. If you shared it with anyone, "
+                     "block your card and change your PIN now.")
+        else:
+            note += " Please don't type full card, Aadhaar or PAN numbers in chat."
+
+        return "**Security note:** " + note
 
     def mask_number(self, match, text, found):
         raw = match.group(0)
@@ -108,3 +140,7 @@ class PIIMasker:
 
 def mask_pii(text: str):
     return PIIMasker().mask_pii(text)
+
+
+def safety_notice(found):
+    return PIIMasker().safety_notice(found)

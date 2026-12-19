@@ -57,3 +57,13 @@ def test_last4_is_taken_from_a_masked_card_number():
     from tests.test_llm_fallback import classify
     masked, _ = mask_pii("My card 4111 1111 1111 1234 is lost")
     assert classify(masked)["card_last4"] == "1234"
+
+
+def test_safety_notice_for_otp_and_ids():
+    from app.agents.pii import safety_notice
+
+    assert safety_notice([]) == ""
+    otp = safety_notice(["otp", "card"])
+    assert "never ask for your OTP" in otp and "card number" in otp
+    ids = safety_notice(["aadhaar", "pan"])
+    assert "Aadhaar number and PAN" in ids and "OTP" not in ids

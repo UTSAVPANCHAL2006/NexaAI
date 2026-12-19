@@ -6,7 +6,7 @@ from app.agents.nodes.generater_node import Generatenode
 from app.agents.nodes.unified_node import UnifiedClassifierNode
 from app.agents.nodes.tool_node import ToolNode
 from app.agents.nodes.guard_node import GuardNode
-from app.agents.pii import mask_pii
+from app.agents.pii import mask_pii, safety_notice
 from app.agents.fallback_answer import fallback_answer
 
 
@@ -143,7 +143,15 @@ class AgentGraph:
             yield blocked_msg
             return
 
-        # ── Step 2: Stream directly from Generator ───────────────────────────
+        # ── Step 2: Safety note if the customer typed PII ────────────────────
+        # Card number, Aadhaar, PAN, OTP... were already masked. Warn the
+        # customer first, from code, so the warning never depends on the LLM.
+        notice = safety_notice(partial.get("pii_masked") or [])
+        if notice:
+            notice += "\n\n"
+            yield notice
+
+        # ── Step 3: Stream directly from Generator ───────────────────────────
         # The first 40 characters are held back and checked. If the model
         # starts writing a tool request / JSON, we drop it and answer from the
         # tool result instead. After the check, tokens stream straight through.
@@ -187,7 +195,7 @@ class AgentGraph:
                 full_response = fallback_answer(partial)
                 yield full_response
 
-        # ── Step 3: Generator LLM failed — answer from tool / document ───────
+        # ── Step 4: Generator LLM failed — answer from tool / document ───────
         except Exception as e:
             # Rate limit, timeout or bad output. Tool or retriever already ran,
             # so the customer gets that data instead of an error.
@@ -198,8 +206,9 @@ class AgentGraph:
             full_response += fallback
             yield fallback
 
-        # ── Step 4: Save the reply to memory ─────────────────────────────────
+        # ── Step 5: Save the reply to memory ─────────────────────────────────
         # as_node="generator" moves the thread past the interrupt to END
+        full_response = notice + full_response
         self.graph.update_state(
             config,
             {"response": full_response, "messages": [AIMessage(content=full_response)]},

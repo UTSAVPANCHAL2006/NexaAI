@@ -15,6 +15,10 @@ ESCALATE_REPLY = (
     "I've flagged this as urgent for a banking specialist. If you suspect fraud, block your "
     "card now (tell me the last 4 digits) and do not share any OTP or PIN with anyone."
 )
+PII_ONLY_REPLY = (
+    "How can I help? I can check your KYC status and missing documents, your balance, "
+    "a card or a transaction. Share your customer ID (e.g. user_4) or account ID (e.g. ACC-1007)."
+)
 TROUBLE_REPLY = (
     "I'm having trouble reaching the assistant right now. "
     "Please try again in a moment, or ask about your balance, card, KYC or a transaction."
@@ -93,13 +97,17 @@ class FallbackAnswer:
             if lines:
                 return "\n\n".join(lines)
 
-        # Step 2: answer from the top retrieved policy document
+        # Step 2: customer only shared an ID (PAN, Aadhaar...) with no question
+        if action == "retrieve" and partial.get("pii_masked"):
+            return PII_ONLY_REPLY
+
+        # Step 3: answer from the top retrieved policy document
         docs = partial.get("documents") or []
         if docs:
             text = " ".join(docs[0].page_content.split())
             return f"From our banking policies: {text[:600]}"
 
-        # Step 3: nothing to answer from
+        # Step 4: nothing to answer from
         return TROUBLE_REPLY
 
 
