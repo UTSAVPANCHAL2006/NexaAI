@@ -112,7 +112,7 @@ judge.
 
 | Metric | Score | Scope |
 |---|---|---|
-| Answer Relevancy | 0.92 | all answered cases |
+| Answer Relevancy | 0.88 | all answered cases |
 | Hallucination | 0.89 | all answered cases |
 | Contextual Precision | 1.00 | retrieval cases only |
 
