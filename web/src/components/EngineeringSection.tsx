@@ -1,9 +1,9 @@
 const metrics = [
-  { v: '0.92', k: 'Answer relevancy', note: 'DeepEval, LLM judge' },
+  { v: '0.88', k: 'Answer relevancy', note: 'DeepEval, LLM judge' },
   { v: '0.89', k: 'Hallucination', note: 'DeepEval, LLM judge' },
   { v: '1.00', k: 'Contextual precision', note: 'retrieval cases' },
   { v: '0.03 ms', k: 'Guard per message', note: 'regex, no model' },
-  { v: '99', k: 'Tests', note: 'run without API keys' },
+  { v: '108', k: 'Tests', note: 'run without API keys' },
 ];
 
 const failures = [

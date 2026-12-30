@@ -1,6 +1,6 @@
 # NexaAI
 
-A banking support assistant built as a LangGraph agent. It decides, per message, whether to
+A banking support agent built with LangGraph. It decides, per message, whether to
 answer from policy documents, call a core-banking tool, ask for a missing ID, or hand the
 case to a person, and it streams a reply grounded in that evidence.
 
@@ -28,6 +28,9 @@ flowchart LR
     G --> C[classifier<br/>1 LLM call]
     C -->|retrieve| R[retriever<br/>Qdrant + BM25]
     C -->|call_tool| T[tool<br/>20 operations]
+    T -->|more to do| P[planner<br/>reads the result]
+    P -->|next tool, max 4| T
+    P -->|done| GEN
     C -->|clarify · escalate · respond| GEN
     R --> GEN[generator<br/>streamed]
     T --> GEN
@@ -52,9 +55,13 @@ flowchart LR
    picks a branch but cannot invent one.
 5. **Tool or retriever.** Tools validate IDs and ask instead of guessing (two cards ending in
    4521 → "which account?"). Policy questions go to the hybrid retriever.
-6. **Generator.** Answers only from the tool result or retrieved documents and streams tokens.
+6. **Planner (the agent loop).** When a message needs more than one tool, the planner reads the
+   results so far and picks the next tool, or stops. "Why did TXN-9025 fail, open a dispute, then
+   tell me the balance" runs three tools, and the account for the balance comes from the
+   transaction itself. A one-tool question skips this step and costs no extra LLM call.
+7. **Generator.** Answers only from the tool result or retrieved documents and streams tokens.
 
-`graph.prepare()` runs steps 2–5 and stops before the generator (`interrupt_before`). The API
+`graph.prepare()` runs steps 2–6 and stops before the generator (`interrupt_before`). The API
 puts that decision in `X-Agent-*` response headers, then streams the answer. That is how the
 UI shows which tool ran before the first word arrives.
 
@@ -81,11 +88,17 @@ the last account, card, case and transaction IDs forward, so "block my card" aft
 check on ACC-1001 needs no repetition. Demo writes (a blocked card, a new case) are copied per
 conversation, so one visitor never sees another's changes.
 
+**The model picks the step, code sets the limits.** In the loop (`agents/nodes/planner_node.py`)
+code allows at most 4 tools per message and never the same call twice. An ID is accepted only if
+it appears in the message, the session or an earlier result. A card is blocked or a dispute opened
+only if the customer asked for it. A rejected step falls back to keyword rules.
+
 ## Failure handling
 
 | What fails | What the user gets |
 |---|---|
 | Classifier LLM (e.g. Groq "Failed to generate JSON") | Keyword router picks the tool; IDs still come from regex |
+| Planner LLM | Keyword rules run the remaining asks; a conditional action ("if eligible, open a dispute") is skipped, not guessed |
 | Generator LLM | Answer built from the tool result or top document |
 | Generator writes a tool request instead of a reply | First 40 characters are checked; JSON / "Action:" is dropped and replaced as above |
 | Qdrant | BM25-only retrieval; `/health` reports `"retrieval": "bm25"` |
@@ -120,10 +133,24 @@ It also reports node-level accuracy (category, action and tool against the expec
 Guard refusals, if any, are excluded from relevancy scoring, since a correct refusal is
 irrelevant to the question by design.
 
+### Multi-step requests
+
+`python -m tests.eval_multistep` runs 10 requests, 9 of them needing two or three tools, and
+checks that exactly the right tools ran.
+
+| Version | Requests fully done |
+|---|---|
+| Before the loop (one tool, sometimes two) | 2 / 10 |
+| With the loop | 10 / 10 |
+
+Both numbers use the rule paths only, with no LLM, so they are repeatable. The loop was built
+against these same requests, so 10 / 10 shows it works, not how it does on unseen ones. Add
+`--llm` to run the real models.
+
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest tests -q     # 99 tests, no API keys needed
+.venv/bin/python -m pytest tests -q     # 108 tests, no API keys needed
 ```
 
 They cover routing, multi-turn memory, PII masking, rate limiting, demo isolation, the
@@ -160,7 +187,7 @@ app/
     fallback_answer.py    answer built from tool/doc data when the LLM is down
     state.py              Agentstate
     pii.py                regex PII masking
-    nodes/                guard, unified classifier, rule fallback, retriever, tool, generator
+    nodes/                guard, unified classifier, rule fallback, retriever, tool, planner, generator
     tools/                account, card, transaction, kyc, ticket, user (mock core banking)
   rag/                    loader, chunker (500 / 100), embeddings, Qdrant sync, BM25, retriever
   prompts/                classifier and generator prompts

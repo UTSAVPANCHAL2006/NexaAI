@@ -29,6 +29,11 @@ class Agentstate(TypedDict):
     card_last4: str | None
     txn_id: str | None
 
+    # Agent loop
+    multi_step: bool     # the message needs more than one tool
+    steps: list[dict]    # tools run for this message: {tool, ok, ids, result}
+    next_node: str       # planner's decision: tool | generator
+
     # Evidence for the generator
     documents: list[Document]
     tool_result: dict

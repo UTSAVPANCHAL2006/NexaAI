@@ -4,6 +4,7 @@ from app.schema.unified_schema import UnifiedClassificationSchema
 from app.prompts.unified_prompt import UNIFIED_PROMPT
 from app.agents.state import Agentstate
 from app.agents.session_context import format_session_context
+from app.agents.nodes.planner_node import asked_clauses
 from app.agents.nodes.rule_classifier import rule_classify
 from app.common.logger import get_logger
 from app.common.custom_exception import CustomException
@@ -37,6 +38,10 @@ class UnifiedClassifierNode:
         """
         ticket = state["ticket"]
         result = rule_classify(ticket)
+        asks = asked_clauses(ticket)
+        if result["action"] == "call_tool" and len(asks) > 1:
+            # Several asks: start with the first, the planner runs the rest
+            return {**result, "tool_name": asks[0][0], "also_tool": "none", "multi_step": True}
         has_own_intent = result["action"] in ("call_tool", "respond", "escalate")
         if has_own_intent or len(ticket.split()) > 4:
             return result
@@ -83,6 +88,7 @@ class UnifiedClassifierNode:
                 "action": result.action,
                 "tool_name": result.tool_name,
                 "also_tool": result.also_tool or "none",
+                "multi_step": bool(result.multi_step),
             }
 
             # "call_tool" with no tool can't run -> answer from knowledge base

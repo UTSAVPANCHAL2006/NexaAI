@@ -99,6 +99,8 @@ class FallbackAnswer:
 
             # Step 1: answer from the tool result
             result = {k: v for k, v in (partial.get("tool_result") or {}).items() if k != "unknown_tool"}
+            first_extra = result.pop("additional_result", None)
+            later = result.pop("additional_results", None) or []
             if result:
                 lines = []
                 if result.get("message"):
@@ -108,9 +110,12 @@ class FallbackAnswer:
                 if facts and not result.get("needs_clarification"):
                     lines.append(f"Here is what I found: {facts}.")
 
-                extra = result.get("additional_result")  # second tool (also_tool)
-                if isinstance(extra, dict) and self.format_facts(extra):
-                    lines.append(f"Also: {self.format_facts(extra)}.")
+                # also_tool, then every later step of the agent loop
+                for extra in [first_extra, *later]:
+                    if isinstance(extra, dict):
+                        text = str(extra.get("message") or "") if not extra.get("success", True) else self.format_facts(extra)
+                        if text:
+                            lines.append(f"Also: {text.rstrip('.')}.")
 
                 # We had to ask for an ID: still share the matching policy line
                 docs = partial.get("documents") or []

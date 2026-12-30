@@ -6,6 +6,7 @@ from app.agents.nodes.generater_node import Generatenode
 from app.agents.nodes.unified_node import UnifiedClassifierNode
 from app.agents.nodes.tool_node import ToolNode
 from app.agents.nodes.guard_node import GuardNode
+from app.agents.nodes.planner_node import PlannerNode, after_planner, after_tool
 from app.agents.pii import mask_pii, safety_notice
 from app.agents.id_normalizer import normalize_ids
 from app.agents.fallback_answer import fallback_answer
@@ -40,11 +41,15 @@ class AgentGraph:
         self.graph_builder.add_node("generator", Generatenode(generator).generate_node)
         self.graph_builder.add_node("tool", ToolNode(account_tool, card_tool, transaction_tool, kyc_tool, ticket_tool, user_tool, retriever=retriever).tool_node)
 
+        self.graph_builder.add_node("planner", PlannerNode(fast_llm).planner_node)
+
         self.graph_builder.add_edge(START, "guard")
         self.graph_builder.add_conditional_edges("guard", lambda state: state["action"], {"blocked": "generator", "": "unified_classifier"})
         self.graph_builder.add_conditional_edges("unified_classifier", router, {"retrieve": "retriever", "call_tool": "tool", "clarify": "generator", "escalate": "generator", "respond": "generator", "out_of_scope": "generator"})
         self.graph_builder.add_edge("retriever", "generator")
-        self.graph_builder.add_edge("tool", "generator")
+        # Agent loop: read the tool result, run another tool if the message needs it
+        self.graph_builder.add_conditional_edges("tool", after_tool, {"planner": "planner", "generator": "generator"})
+        self.graph_builder.add_conditional_edges("planner", after_planner, {"tool": "tool", "generator": "generator"})
         self.graph_builder.add_edge("generator", END)
 
 
@@ -75,6 +80,9 @@ class AgentGraph:
             "action": "",
             "tool_name": "",
             "also_tool": "none",
+            "multi_step": False,
+            "steps": [],
+            "next_node": "",
             "documents": [],
             "tool_result": {},
             "response": "",
@@ -121,13 +129,16 @@ class AgentGraph:
 
         tool_result = partial.get("tool_result") or {}
         action = partial.get("action", "") or ""
+        steps = partial.get("steps") or []
+        tool = " > ".join(s["tool"] for s in steps) or partial.get("tool_name") or ""
+        tool_ok = all(s["ok"] for s in steps) if steps else bool(tool_result.get("success"))
 
         return {
             "guard": "blocked" if action == "blocked" else "pass",
             "action": action,
             "category": partial.get("category", "") or "",
-            "tool": (partial.get("tool_name") or "") if action in ("call_tool", "clarify") else "",
-            "tool_ok": "" if not tool_result else str(bool(tool_result.get("success"))).lower(),
+            "tool": tool if action in ("call_tool", "clarify") else "",
+            "tool_ok": "" if not tool_result else str(tool_ok).lower(),
             "pii": ",".join(partial.get("pii_masked") or []),
             "sources": sources,
         }

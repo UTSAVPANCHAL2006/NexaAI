@@ -48,7 +48,7 @@ function describe(t: Trace): { states: StepState[]; details: string[] } {
   let act = 'Not needed for this message';
   let actState: StepState = 'skipped';
   if (t.tool) {
-    act = `${t.tool}()${t.toolOk === 'true' ? ' · ok' : t.toolOk === 'false' ? ' · needs input' : ''}`;
+    act = `${t.tool.split(' > ').join('() → ')}()${t.toolOk === 'true' ? ' · ok' : t.toolOk === 'false' ? ' · needs input' : ''}`;
     actState = 'done';
   }
   if (t.sources.length) {

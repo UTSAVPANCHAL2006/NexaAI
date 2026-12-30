@@ -191,7 +191,12 @@ class ToolNode:
     def tool_node(self, state: Agentstate):
         """Runs the classifier's tool, plus also_tool when one message asked
         for two kinds of live data ("KYC pending on ACC-1007, and card limit?")."""
+        earlier = list(state.get("steps") or [])
+        if earlier:
+            return self._later_step(state, earlier)
+
         out = self._run_tool(state)
+        steps = [self._step(state, state.get("tool_name"), out.get("tool_result"))]
         also = (state.get("also_tool") or "none").strip()
         if also not in ("", "none", state.get("tool_name")) and out.get("action") != "clarify":
             extra = self._run_tool({**state, "tool_name": also})
@@ -199,7 +204,56 @@ class ToolNode:
             if extra_result and not extra_result.get("unknown_tool"):
                 out["tool_result"] = {**(out.get("tool_result") or {}),
                                       "additional_result": {"tool": also, **extra_result}}
-        return out
+                steps.append(self._step(state, also, extra_result))
+        return {**out, "steps": steps, **self._ids_from(state, steps)}
+
+    def _later_step(self, state: Agentstate, earlier: list[dict]):
+        """A step chosen by the planner. Its result is added to the first one, and
+        a failure is reported in the answer instead of dropping what already worked."""
+        tool_name = state["tool_name"]
+        try:
+            result = dict(self._run_tool({**state, "documents": state.get("documents") or []}).get("tool_result") or {})
+        except Exception as e:
+            logger.warning(f"Agent step {tool_name} failed: {e}")
+            result = {"success": False, "message": f"I could not complete this part: {tool_name.replace('_', ' ')}."}
+        result.setdefault("success", not result.get("needs_clarification"))
+
+        steps = earlier + [self._step(state, tool_name, result)]
+        combined = dict(state.get("tool_result") or {})
+        combined["additional_results"] = (combined.get("additional_results") or []) + [{"tool": tool_name, **result}]
+        return {"tool_result": combined, "action": "call_tool", "steps": steps, **self._ids_from(state, steps)}
+
+    @staticmethod
+    def _step(state: Agentstate, tool_name: str, result: dict | None):
+        result = result or {}
+        return {
+            "tool": tool_name,
+            "ok": bool(result.get("success")),
+            "ids": {f: state.get(f) for f in ("account_id", "user_id", "txn_id", "case_id", "card_last4")},
+            "result": {k: v for k, v in result.items() if k != "additional_result"},
+        }
+
+    @staticmethod
+    def _ids_from(state: Agentstate, steps: list[dict]):
+        """IDs the next step can use. A transaction result names its account, and that
+        account wins over one left from an earlier question, unless the customer typed one."""
+        def record_in(value):
+            if isinstance(value, dict):
+                if value.get("account_id") and value.get("customer_id"):
+                    return value
+                value = list(value.values())
+            if isinstance(value, list):
+                return next((r for r in map(record_in, value) if r), None)
+            return None
+
+        source = next((r for r in (record_in(s["result"]) for s in reversed(steps) if s["ok"]) if r), {})
+        ticket = str(state.get("ticket") or "").upper()
+        found = {}
+        if source.get("account_id") and "ACC-" not in ticket:
+            found["account_id"] = source["account_id"]
+        if source.get("customer_id") and "USER_" not in ticket:
+            found["user_id"] = source["customer_id"]
+        return found
 
     def _run_tool(self, state: Agentstate):
         try:

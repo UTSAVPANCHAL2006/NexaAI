@@ -1,0 +1,12 @@
+[
+ {"ask":"Why did TXN-9025 fail, open a dispute for it, then tell me the balance","tools":["failed_transaction","create_dispute_case","get_balance"],"has":"125430.5"},
+ {"ask":"TXN-9025 kyun fail hua, raise a dispute karo aur phir balance batao","tools":["failed_transaction","create_dispute_case","get_balance"],"has":"125430.5"},
+ {"ask":"Why did TXN-9025 fail and what is the balance of that account","tools":["failed_transaction","get_balance"],"has":"125430.5"},
+ {"ask":"Is TXN-9003 still pending, and show my recent transactions","tools":["pending_transaction","recent_transactions"]},
+ {"ask":"Balance of ACC-1007, then recent transactions, then spending summary","tools":["get_balance","recent_transactions","spending_summary"]},
+ {"ask":"Block the card ending 4521 on ACC-1007 and then send me a replacement","tools":["block_card","card_replacement"]},
+ {"ask":"KYC status for ACC-1007 and the balance, then recent transactions","tools":["kyc_status","get_balance","recent_transactions"]},
+ {"ask":"Was I charged twice for TXN-9025? Then open a dispute and tell me the balance","tools":["duplicate_transaction","create_dispute_case","get_balance"]},
+ {"ask":"Check case CASE-3001 and then the balance of ACC-1007","tools":["check_case_status","get_balance"]},
+ {"ask":"What is the balance on ACC-1007?","tools":["get_balance"]}
+]
