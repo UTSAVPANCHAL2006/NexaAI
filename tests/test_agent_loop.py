@@ -82,10 +82,11 @@ def test_loop_stops_even_if_the_planner_never_says_done(monkeypatch):
     assert len(state["steps"]) == MAX_STEPS
 
 
-def test_same_call_is_not_repeated(monkeypatch):
-    planner = FakePlanner(*[NextStep(done=False, tool_name="failed_transaction", txn_id="TXN-9025")] * 3)
-    _, state = start(monkeypatch, "tell me everything about TXN-9025", "failed_transaction", planner)
-    assert ran(state).count("failed_transaction") <= 2 and len(state["steps"]) < MAX_STEPS
+def test_same_call_is_not_repeated_even_with_extra_ids(monkeypatch):
+    planner = FakePlanner(NextStep(done=False, tool_name="get_balance", account_id="ACC-1007"),
+                          NextStep(done=False, tool_name="get_balance", account_id="ACC-1007", user_id="user_7", txn_id="TXN-9025"))
+    _, state = start(monkeypatch, "Why did TXN-9025 fail then tell me the full picture", "failed_transaction", planner)
+    assert ran(state) == ["failed_transaction", "get_balance"]
 
 
 def test_one_tool_question_makes_no_planner_call(monkeypatch):

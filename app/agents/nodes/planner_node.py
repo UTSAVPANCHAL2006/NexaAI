@@ -16,6 +16,7 @@ from langchain_core.prompts import ChatPromptTemplate
 from pydantic import BaseModel, Field
 
 from app.agents.nodes.rule_classifier import rule_classify
+from app.agents.nodes.tool_node import REQUIRED_IDS
 from app.agents.state import Agentstate
 from app.common.logger import get_logger
 from app.schema.unified_schema import ToolName
@@ -150,10 +151,20 @@ class PlannerNode:
         if asked_for and is_covered(step.tool_name, state["steps"]):
             return f"{step.tool_name} already done"
 
-        call = [step.tool_name] + [getattr(step, f) or state.get(f) for f in ID_FIELDS]
-        if any(call == [s["tool"]] + [s["ids"].get(f) for f in ID_FIELDS] for s in state["steps"]):
+        if any(self.same_call(step, state, earlier) for earlier in state["steps"]):
             return "same call already made"
         return ""
+
+    @staticmethod
+    def same_call(step: NextStep, state: Agentstate, earlier: dict) -> bool:
+        """Same tool on the same record. Only the ID the tool looks up counts: the
+        planner may add others, and that does not make it a new question."""
+        if step.tool_name != earlier["tool"]:
+            return False
+        if step.card_last4 and earlier["ids"].get("card_last4") not in (None, step.card_last4):
+            return False  # another card on the same account
+        field = REQUIRED_IDS.get(step.tool_name, ("account_id", ""))[0]
+        return (getattr(step, field) or state.get(field)) == (earlier["ids"].get(field) or state.get(field))
 
     def planner_node(self, state: Agentstate):
         step = None
